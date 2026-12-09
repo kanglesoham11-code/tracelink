@@ -1,0 +1,64 @@
+"""Runtime configuration for the AI layer.
+
+Secrets are read from the process environment only. Nothing in this module (or
+anywhere else) writes the Groq key to the database, the audit log, an HTTP
+response, or the browser.
+
+The default backend is ``offline`` so a fresh checkout runs with no key and no
+network. ``groq`` turns on the hosted agents; every safety check stays local.
+"""
+
+from __future__ import annotations
+
+import os
+
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+OLLAMA_URL = "http://localhost:11434/api/chat"
+
+
+def backend() -> str:
+    return (os.environ.get("SENTINEL_LLM_BACKEND") or "offline").strip().lower()
+
+
+def api_key() -> str:
+    return (os.environ.get("GROQ_API_KEY") or "").strip()
+
+
+def fast_model() -> str:
+    return os.environ.get("GROQ_MODEL_FAST") or "openai/gpt-oss-20b"
+
+
+def reasoning_model() -> str:
+    return os.environ.get("GROQ_MODEL_REASONING") or "openai/gpt-oss-120b"
+
+
+def ollama_model() -> str:
+    return os.environ.get("SENTINEL_OLLAMA_MODEL") or "qwen2.5:7b"
+
+
+def groq_configured() -> bool:
+    return backend() == "groq" and bool(api_key())
+
+
+def demo_mode() -> bool:
+    """Demo mode is the default; it enables the simulator and demo panels."""
+    return (os.environ.get("SENTINEL_DEMO_MODE") or "true").strip().lower() not in ("0", "false", "no")
+
+
+# Conservative free-tier plan. Enforced in code, not in documentation.
+GROQ_RPM = 30
+GROQ_RPD = 1000
+GROQ_TPM = 8000
+GROQ_TPD = 200_000
+RPM_HEADROOM = 2          # stay under 30 requests / minute
+DAILY_HEADROOM = 50       # stop at 950 requests / day
+
+# Per-agent output budgets (tokens). Inputs are compact summaries, not raw rows.
+BUDGET_TRIAGE = 1200
+BUDGET_INVESTIGATOR = 3500
+BUDGET_PLANNER = 2500
+BUDGET_CRITIC = 1500
+BUDGET_WHATIF = 900
+BUDGET_QUERY = 700
+BUDGET_RISK = 500
+RUN_TOKEN_BUDGET = 8000

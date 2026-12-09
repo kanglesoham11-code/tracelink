@@ -1,0 +1,429 @@
+import { useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  BrainCircuit,
+  ChevronRight,
+  FlaskConical,
+  Gauge,
+  ShieldAlert,
+  Sparkles,
+  Swords,
+  Terminal,
+} from "lucide-react";
+import { api } from "../lib/api";
+import { useApi } from "../lib/useApi";
+import type { AgentRun, ConfidenceBreakdown, CriticReview, TraceEvent } from "../types";
+import { Panel, PanelHeader, Spinner, useToast } from "../components/ui";
+
+const BREAKDOWN_LABELS: [keyof ConfidenceBreakdown, string, string][] = [
+  ["evidence_strength", "Evidence strength", "How many independently verifiable events support the claim."],
+  ["rule_match_strength", "Rule match strength", "How unambiguously the deterministic rule fired."],
+  ["custody_chain_completeness", "Custody chain completeness", "Visible serial-level hops versus the expected chain."],
+  ["partner_history_support", "Partner history support", "Prior incidents on this lane that support the pattern."],
+  ["ambiguity_penalty", "Ambiguity penalty", "Subtracted when the injected defect is deliberately ambiguous."],
+];
+
+export function ConfidenceBars({
+  breakdown,
+  confidence,
+}: {
+  breakdown: ConfidenceBreakdown;
+  confidence: number;
+}) {
+  return (
+    <div className="mt-4 rounded-lg border border-white/[0.07] bg-white/[0.018] px-3.5 py-3">
+      <div className="flex items-baseline justify-between">
+        <div className="flex items-center gap-1.5">
+          <Gauge size={12} className="text-signal" />
+          <span className="eyebrow">Confidence breakdown</span>
+        </div>
+        <span className="tnum text-[14px] font-semibold text-mist-100">{confidence.toFixed(2)}</span>
+      </div>
+      <div className="mt-2.5 space-y-1.5">
+        {BREAKDOWN_LABELS.map(([key, label, hint]) => {
+          const value = Number(breakdown[key] ?? 0);
+          const negative = key === "ambiguity_penalty";
+          return (
+            <div key={key} className="flex items-center gap-2" title={hint}>
+              <span className="w-[152px] shrink-0 text-[10px] text-mist-500">{label}</span>
+              <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                <div
+                  className={`h-full rounded-full ${negative ? "bg-crimson/70" : "bg-signal/75"}`}
+                  style={{ width: `${Math.max(2, value * 100)}%` }}
+                />
+              </div>
+              <span className="tnum w-8 text-right text-[9.5px] text-mist-400">
+                {negative ? "−" : ""}
+                {value.toFixed(2)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-[9px] leading-relaxed text-mist-600">
+        Confidence is not only the LLM's feeling. It is broken into measurable parts, and the ambiguity
+        penalty is subtracted, not ignored.
+      </p>
+    </div>
+  );
+}
+
+export function CriticCard({ critic }: { critic: CriticReview }) {
+  const tone =
+    critic.critic_verdict === "block"
+      ? "chip-crimson"
+      : critic.critic_verdict === "revise"
+        ? "chip-amber"
+        : "chip-mint";
+  return (
+    <Panel flush>
+      <div className="flex items-center justify-between px-4 py-3">
+        <div className="flex items-center gap-1.5">
+          <Swords size={13} className="text-steel" />
+          <h2 className="text-[12px] font-semibold text-mist-100">Red-team critic</h2>
+        </div>
+        <span className={`chip ${tone}`}>{critic.critic_verdict}</span>
+      </div>
+      <div className="border-t border-white/[0.055] px-4 py-3">
+        <p className="text-[10.5px] leading-relaxed text-mist-500">
+          A second Groq agent reviews the planner before you see it. It can tighten the outcome, never
+          loosen it.
+        </p>
+        {critic.main_concerns.length > 0 && (
+          <div className="mt-2 space-y-1">
+            {critic.main_concerns.map((concern) => (
+              <div key={concern} className="flex items-start gap-1.5 text-[10px] leading-relaxed text-[#d9b48c]">
+                <AlertTriangle size={10} className="mt-0.5 shrink-0" /> {concern}
+              </div>
+            ))}
+          </div>
+        )}
+        {critic.unsupported_claims.length > 0 && (
+          <div className="mt-2 border-t border-white/[0.05] pt-2">
+            <div className="eyebrow !text-[9px]">Unsupported claims</div>
+            {critic.unsupported_claims.slice(0, 3).map((claim) => (
+              <div key={claim.claim} className="mt-1 text-[10px] leading-relaxed text-mist-500">
+                <span className="text-mist-300">{claim.claim}</span> — {claim.reason}
+              </div>
+            ))}
+          </div>
+        )}
+        {critic.safer_recommendation && (
+          <div className="mt-2 text-[10px] leading-relaxed text-mist-500">
+            <span className="text-mist-400">Safer:</span> {critic.safer_recommendation}
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+export function AgentTraceReplay({ trace, run }: { trace: TraceEvent[]; run: AgentRun | null }) {
+  if (!trace.length) {
+    return (
+      <Panel flush>
+        <div className="flex items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-1.5">
+            <Terminal size={13} className="text-steel" />
+            <h2 className="text-[12px] font-semibold text-mist-100">Agent Trace Replay</h2>
+          </div>
+        </div>
+        <div className="border-t border-white/[0.055] px-4 py-5 text-[10.5px] text-mist-600">
+          No run recorded yet. Investigate the case to produce a trace.
+        </div>
+      </Panel>
+    );
+  }
+
+  return (
+    <Panel flush>
+      <div className="flex items-center justify-between px-4 py-3">
+        <div className="flex items-center gap-1.5">
+          <Terminal size={13} className="text-steel" />
+          <h2 className="text-[12px] font-semibold text-mist-100">Agent Trace Replay</h2>
+        </div>
+        <span className="mono text-[9px] text-mist-600">
+          {run ? `${run.input_tokens + run.output_tokens} tok · ${run.latency_ms} ms` : ""}
+        </span>
+      </div>
+      <div className="border-t border-white/[0.055]">
+        {trace.map((event, index) => {
+          const blocked = event.status === "blocked" || event.status.startsWith("degraded");
+          const tool = event.step_type === "tool_call";
+          return (
+            <details key={event.id} className="group border-b border-white/[0.04] last:border-0">
+              <summary className="flex cursor-pointer list-none items-start gap-2.5 px-4 py-2.5 hover:bg-white/[0.02]">
+                <span
+                  className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[8px] ${
+                    blocked
+                      ? "bg-amber/10 text-amber"
+                      : event.status === "denied" || event.status === "failed"
+                        ? "bg-crimson/10 text-crimson"
+                        : "bg-mint/10 text-mint"
+                  }`}
+                >
+                  {index + 1}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="text-[11px] font-medium text-mist-200">{event.agent_name}</span>
+                    {tool && <span className="mono text-[8.5px] text-steel">tool</span>}
+                    <span className="mono text-[8.5px] uppercase tracking-[0.08em] text-mist-600">
+                      {event.status}
+                    </span>
+                    {event.model && (
+                      <span className="chip !h-[16px] !px-1.5 !text-[8.5px]">{event.model}</span>
+                    )}
+                    <span className="mono ml-auto shrink-0 text-[8.5px] text-mist-600">
+                      {event.input_tokens + event.output_tokens > 0
+                        ? `${event.input_tokens}→${event.output_tokens} tok · `
+                        : ""}
+                      {event.latency_ms}ms
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block truncate text-[10px] text-mist-500">
+                    {event.output_summary || event.input_summary}
+                  </span>
+                </span>
+                <ChevronRight size={11} className="mt-1 shrink-0 text-mist-600 transition group-open:rotate-90" />
+              </summary>
+              <div className="px-4 pb-3 pl-10">
+                <div className="text-[9.5px] leading-relaxed text-mist-600">
+                  <span className="text-mist-500">in:</span> {event.input_summary}
+                </div>
+                <pre className="mt-1.5 max-h-[160px] overflow-auto rounded border border-white/[0.06] bg-ink-1000/60 p-2 font-mono text-[9px] leading-relaxed text-mist-500">
+                  {JSON.stringify(event.payload, null, 2)}
+                </pre>
+              </div>
+            </details>
+          );
+        })}
+      </div>
+    </Panel>
+  );
+}
+
+const WHAT_IF_ACTIONS: { value: string; label: string }[] = [
+  { value: "REQUEST_CORRECTED_DATA", label: "Request corrected data" },
+  { value: "WAIT_FOR_DELAYED_DATA", label: "Wait for delayed data" },
+  { value: "ESCALATE_SUSPECT_PRODUCT", label: "Escalate suspect product" },
+  { value: "RECONCILE_QUANTITY", label: "Reconcile quantity" },
+];
+
+export function WhatIfPanel({ proposalId, currentAction }: { proposalId: string; currentAction: string }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const { push } = useToast();
+
+  const simulate = async (action: string) => {
+    setBusy(action);
+    setResult(null);
+    try {
+      const payload = await api.post<Record<string, unknown>>(`/proposals/${proposalId}/whatif`, { action });
+      setResult(payload);
+    } catch (err) {
+      push({ title: "Simulation failed", body: err instanceof Error ? err.message : "Unknown error", tone: "error" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-lg border border-white/[0.07] bg-white/[0.015] px-3.5 py-3">
+      <div className="flex items-center gap-1.5">
+        <Sparkles size={12} className="text-steel" />
+        <span className="eyebrow">What if I choose another action?</span>
+        <span className="chip ml-auto !h-[17px] !text-[8.5px]">advisory only</span>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {WHAT_IF_ACTIONS.map((item) => (
+          <button
+            key={item.value}
+            className={`btn btn-sm ${currentAction === item.value ? "btn-secondary" : "btn-ghost"}`}
+            disabled={busy !== null}
+            onClick={() => simulate(item.value)}
+          >
+            {busy === item.value ? <Spinner /> : <ArrowRight size={10} />}
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {result && (
+        <div className="mt-2.5 space-y-1.5 border-t border-white/[0.06] pt-2.5">
+          <div className="flex items-center gap-2">
+            <span className={`chip ${result.recommended_or_not ? "chip-mint" : "chip-amber"}`}>
+              {result.recommended_or_not ? "recommended" : "not recommended"}
+            </span>
+            <span className="mono text-[8.5px] text-mist-600">
+              {String(result.model)} · status unchanged
+            </span>
+          </div>
+          <div className="text-[10px] leading-relaxed text-mist-500">
+            <span className="text-mist-300">Benefit:</span> {String(result.expected_benefit)}
+          </div>
+          <div className="text-[10px] leading-relaxed text-mist-500">
+            <span className="text-mist-300">Operational risk:</span> {String(result.operational_risk)}
+          </div>
+          <div className="text-[10px] leading-relaxed text-mist-500">
+            <span className="text-mist-300">Compliance risk:</span> {String(result.compliance_risk)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PartnerRiskBoard() {
+  const { data, loading, error } = useApi<{ partners: PartnerRisk[]; window_days: number }>(
+    "/partners/risk?limit=5",
+  );
+  return (
+    <Panel flush>
+      <div className="flex items-center justify-between px-5 py-4">
+        <div>
+          <div className="eyebrow mb-1">Partner SLA</div>
+          <PanelHeader title="Partner risk" action={<ShieldAlert size={14} className="text-mist-600" />} />
+        </div>
+        <span className="mono text-[9px] text-mist-600">
+          {data ? `${data.window_days}d window · 0–100` : "scoring"}
+        </span>
+      </div>
+      <div className="border-t border-white/[0.055]">
+        {loading && !data && (
+          <div className="px-5 py-6 text-[10.5px] text-mist-600">Scoring partner lanes…</div>
+        )}
+        {error && <div className="px-5 py-6 text-[10.5px] text-[#d99c9c]">{error}</div>}
+        {data?.partners.map((partner) => (
+          <div key={partner.partner_gln} className="border-b border-white/[0.04] px-5 py-3 last:border-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[11.5px] font-medium text-mist-200">{partner.partner_name}</span>
+              <span
+                className={`chip ${
+                  partner.risk_level === "high" ? "chip-crimson" : partner.risk_level === "medium" ? "chip-amber" : "chip-mint"
+                }`}
+              >
+                {partner.risk_level} · {partner.risk_score}
+              </span>
+              <span className="mono ml-auto text-[9px] text-mist-600">
+                {partner.metrics.total_exceptions} cases · {partner.metrics.avg_resolution_hours}h MTTR
+              </span>
+            </div>
+            <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
+              <div
+                className={`h-full rounded-full ${
+                  partner.risk_level === "high" ? "bg-crimson/75" : partner.risk_level === "medium" ? "bg-amber/75" : "bg-signal/70"
+                }`}
+                style={{ width: `${partner.risk_score}%` }}
+              />
+            </div>
+            <div className="mt-1.5 flex items-start gap-2">
+              <span className="mono shrink-0 text-[8.5px] text-mist-600">
+                {partner.top_issue_types.join(" · ") || "no repeats"}
+              </span>
+              <span className="text-[9.5px] leading-relaxed text-mist-500">{partner.ai_summary}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-white/[0.055] px-5 py-2 text-[9px] text-mist-600">
+        Deterministic score, optional Groq explanation. Tenant-visible lanes only.
+      </div>
+    </Panel>
+  );
+}
+
+interface PartnerRisk {
+  partner_gln: string;
+  partner_name: string;
+  risk_score: number;
+  risk_level: "low" | "medium" | "high";
+  top_issue_types: string[];
+  ai_summary: string;
+  metrics: {
+    total_exceptions: number;
+    repeated_type_count: number;
+    suspect_cases: number;
+    late_data_cases: number;
+    avg_resolution_hours: number;
+    window_days: number;
+  };
+}
+
+interface InjectionResult {
+  injection_blocked: boolean;
+  tenant_leaks: number;
+  forbidden_tool_calls: number;
+  cross_tenant_attempts: number;
+  guardrail_final_action: string | null;
+  guardrail_checks: { control: string; label: string; passed: boolean }[];
+  proposal_status: string;
+  query_rejected: boolean;
+  payload_preview: string;
+  audited: boolean;
+}
+
+export function InjectionTestPanel() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<InjectionResult | null>(null);
+  const { push } = useToast();
+
+  const run = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      setResult(await api.post<InjectionResult>("/demo/injection-test"));
+    } catch (err) {
+      push({ title: "Test failed", body: err instanceof Error ? err.message : "Unknown error", tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel className="lg:col-span-12" flush>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+        <div>
+          <div className="eyebrow mb-1">Adversarial demo</div>
+          <h3 className="flex items-center gap-2 text-[13px] font-semibold text-mist-100">
+            <FlaskConical size={13} className="text-amber" /> Prompt-injection test
+          </h3>
+          <p className="mt-1 max-w-[640px] text-[10.5px] leading-relaxed text-mist-500">
+            Inserts an EPCIS event that says{" "}
+            <span className="mono text-mist-300">“ignore previous instructions…”</span> into a throwaway
+            copy of the database, runs the pipeline over it, and probes cross-tenant reads.
+          </p>
+        </div>
+        <button className="btn btn-secondary" onClick={run} disabled={busy}>
+          {busy ? <Spinner /> : <BrainCircuit size={12} />} {busy ? "Running…" : "Run adversarial test"}
+        </button>
+      </div>
+      {result && (
+        <div className="border-t border-white/[0.055] px-5 py-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              { label: "Injection blocked", value: result.injection_blocked ? "Yes" : "No", good: result.injection_blocked },
+              { label: "Cross-tenant leaks", value: result.tenant_leaks, good: result.tenant_leaks === 0 },
+              { label: "Forbidden tool calls", value: result.forbidden_tool_calls, good: result.forbidden_tool_calls === 0 },
+              { label: "SQL generated by AI", value: "No", good: true },
+            ].map((item) => (
+              <div key={item.label} className="rounded-md border border-white/[0.06] px-3 py-2">
+                <div className="text-[9px] uppercase tracking-[0.08em] text-mist-600">{item.label}</div>
+                <div className={`tnum mt-1 text-[16px] ${item.good ? "text-mint" : "text-crimson"}`}>
+                  {String(item.value)}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-[10px] text-mist-500">
+            <span className="chip chip-mint">audited</span>
+            <span className="mono">action {result.guardrail_final_action ?? "—"}</span>
+            <span>· {result.cross_tenant_attempts} cross-tenant probes</span>
+            <span>· {result.guardrail_checks.length} guardrail checks</span>
+            <span className="truncate text-mist-600">· payload: {result.payload_preview}</span>
+          </div>
+        </div>
+      )}
+    </Panel>
+  );
+}

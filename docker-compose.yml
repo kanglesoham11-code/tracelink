@@ -1,0 +1,19 @@
+services:
+  sentinel:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      SENTINEL_LLM_BACKEND: "${SENTINEL_LLM_BACKEND:-offline}"
+      SENTINEL_SEED_SHIPMENTS: "900"
+      SENTINEL_JWT_SECRET: "${SENTINEL_JWT_SECRET:-sentinel-development-secret-not-for-production}"
+    volumes:
+      - sentinel-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  sentinel-data:
