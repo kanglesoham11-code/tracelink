@@ -32,7 +32,7 @@ from .agents import (
     reject_proposal,
     run_pipeline,
 )
-from .agents import injection_test, nl_query, partner_risk, whatif
+from .agents import assessment, injection_test, nl_query, partner_risk, whatif
 from .agents.llm_client import LLMClient as AgentLLMClient
 from .auth import current_claims, current_tenant, issue_token
 from .db import (
@@ -638,6 +638,20 @@ def get_exception(exception_id: str, ctx: TenantContext = Depends(current_tenant
         partner = tools.get_partner_history(
             row["source_gln"] if row["dest_tenant_id"] == ctx.tenant_id else row["dest_gln"]
         )
+        guardrail_payload = (proposal_payload or {}).get("guardrail") or {}
+        assessment_payload = assessment.assess(
+            conn=conn,
+            exception={**dict(row), "detail": json.loads(row["detail"])},
+            shipment=shipment,
+            events=events,
+            detail=json.loads(row["detail"]),
+            chain=chain,
+            docs=docs,
+            aggregation=aggregation,
+            partner=partner,
+            root_cause_code=(proposal_payload or {}).get("root_cause_code"),
+            final_action=guardrail_payload.get("final_action"),
+        )
 
     cited_ids = proposal_payload["evidence_event_ids"] if proposal_payload else []
     evidence_events: list[dict[str, Any]] = []
@@ -668,6 +682,11 @@ def get_exception(exception_id: str, ctx: TenantContext = Depends(current_tenant
         "commercial": {"po_number": (docs or {}).get("po_number"), "line": line},
         "partner_history": partner,
         "proposal": proposal_payload,
+        "root_cause_analysis": assessment_payload["root_cause"],
+        "exception_detection": assessment_payload["exception_detection"],
+        "alternative_actions": assessment_payload["alternative_actions"],
+        "alternative_status_counts": assessment_payload["status_counts"],
+        "investigation_completeness": assessment_payload["investigation_completeness"],
         "run": run_payload,
         "trace": trace_events,
         "audit": audit_rows,

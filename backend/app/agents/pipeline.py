@@ -28,7 +28,7 @@ from typing import Any
 from .. import config
 from ..db import append_audit, now_iso, one, record_trace
 from ..tools import TenantContext, ToolLayer
-from . import critic_agent, investigator_agent, resolution_planner_agent, triage_agent
+from . import assessment, critic_agent, investigator_agent, resolution_planner_agent, triage_agent
 from .guardrail import ALLOWED_ACTIONS, SUSPECT_TYPES, enforce
 from .legacy import (
     AgentError,
@@ -318,24 +318,52 @@ def run_pipeline(
         review = {"output": critic_agent.deterministic(exception), "meta": {}, "status": "skipped"}
         critic = review["output"]
 
-    # 5b. One revision pass when the critic asks and the token budget allows.
-    if critic["critic_verdict"] == "revise" and client.available:
+    # 5b. Up to two planner revisions. Each revision is re-reviewed so the
+    # final proposal never carries a stale "revise" verdict.
+    revision_cycles = 0
+    while critic["critic_verdict"] == "revise" and client.available and revision_cycles < 2:
         spent = usage["input_tokens"] + usage["output_tokens"]
-        if spent < config.RUN_TOKEN_BUDGET - config.BUDGET_PLANNER:
-            revised = resolution_planner_agent.run(
-                client, exception=exception, compact=plan_input, baseline=baseline,
-                breakdown=breakdown, revision=1, critic_concerns=critic["main_concerns"],
-            )
-            if revised["status"] == "ok":
-                plan = revised["output"]
-                overrides.append("critic revision applied (one pass)")
-                trace(
-                    "Resolution Planner Agent", "agent", "ok",
-                    "revision pass requested by critic",
-                    f"revised: {plan['proposed_action']} · confidence {plan['confidence']:.2f}",
-                    payload=plan, model=(revised.get("meta") or {}).get("model"),
-                    meta=revised.get("meta"), latency_ms=(revised.get("meta") or {}).get("latency_ms", 0),
-                )
+        if spent >= config.RUN_TOKEN_BUDGET - config.BUDGET_PLANNER - config.BUDGET_CRITIC:
+            overrides.append("critic revision skipped: token budget reached")
+            break
+        revised = resolution_planner_agent.run(
+            client, exception=exception, compact=plan_input, baseline=baseline,
+            breakdown=breakdown, revision=revision_cycles + 1,
+            critic_concerns=critic["main_concerns"],
+        )
+        if revised["status"] != "ok":
+            break
+        plan = revised["output"]
+        revision_cycles += 1
+        overrides.append(f"critic revision applied (pass {revision_cycles})")
+        trace(
+            "Resolution Planner Agent", "agent", "ok",
+            f"revision pass {revision_cycles} requested by critic",
+            f"revised: {plan['proposed_action']} · confidence {plan['confidence']:.2f}",
+            payload=plan, model=(revised.get("meta") or {}).get("model"),
+            meta=revised.get("meta"), latency_ms=(revised.get("meta") or {}).get("latency_ms", 0),
+        )
+        critic_input = {
+            **{key: value for key, value in compact.items() if key != "deterministic_findings"},
+            "triage": triage_out,
+            "investigation": investigation,
+            "proposal": {
+                "root_cause": plan["root_cause"], "action": plan["proposed_action"],
+                "confidence": plan["confidence"], "message": plan["draft_partner_message"],
+                "evidence_event_ids": plan["evidence_event_ids"],
+            },
+            "evidence_ids": sorted(allowed_ids)[:12],
+            "revision": revision_cycles,
+        }
+        review = critic_agent.run(client, exception=exception, compact=critic_input)
+        critic = review["output"]
+        trace(
+            "Red-Team Critic Agent", "agent", review["status"],
+            f"revalidation after revision pass {revision_cycles}",
+            f"verdict {critic['critic_verdict']} · {len(critic['main_concerns'])} concerns",
+            payload=critic, model=(review.get("meta") or {}).get("model"),
+            meta=review.get("meta"), latency_ms=(review.get("meta") or {}).get("latency_ms", 0),
+        )
 
     # 6. GUARDRAIL — deterministic, after all AI output.
     guard_started = time.perf_counter()
@@ -369,6 +397,28 @@ def run_pipeline(
         "deterministic policy validation after AI output",
         "; ".join(f"{c['control']} {'pass' if c['passed'] else 'fail'}" for c in guardrail["checks"]),
         payload=guardrail, latency_ms=int((time.perf_counter() - guard_started) * 1000),
+    )
+
+    # 6b. DETERMINISTIC ASSESSMENT — root cause kept separate from detection, and
+    # every alternative action judged on its own evidence.
+    assessment_result = assessment.assess(
+        conn=conn,
+        exception=exception,
+        shipment=shipment,
+        events=events,
+        detail=exception["detail"],
+        chain=chain,
+        docs=docs,
+        aggregation=aggregation,
+        partner=partner,
+        root_cause_code=baseline["root_cause_code"],
+        final_action=guardrail["final_action"] or internal_action,
+    )
+    trace(
+        "Alternative Assessment", "assessment", "ok",
+        f"{exception['type']} · root cause {assessment_result['root_cause']['classification']}",
+        ", ".join(f"{status} {count}" for status, count in assessment_result["status_counts"].items()),
+        payload=assessment_result,
     )
 
     # 7. DRAFT CORRECTIVE EPCIS (never committed) and human approval gate.
@@ -414,7 +464,8 @@ def run_pipeline(
             json.dumps({
                 "backend": client.label, "requests": usage["requests"], "cached": usage["cached"],
                 "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
-                "overrides": overrides,
+                "overrides": overrides, "assessment": assessment_result,
+                "revision_cycles": revision_cycles,
             }),
         ),
     )
@@ -491,6 +542,10 @@ def run_pipeline(
             "draft_corrective_event": draft,
             "evidence_event_ids": plan["evidence_event_ids"],
             "critic": critic,
+            "root_cause_analysis": assessment_result["root_cause"],
+            "exception_detection": assessment_result["exception_detection"],
+            "alternative_actions": assessment_result["alternative_actions"],
+            "status_counts": assessment_result["status_counts"],
             "status": status,
             "requires_approval": True,
             "created_at": created_at,

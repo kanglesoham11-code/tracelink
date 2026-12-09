@@ -2,12 +2,13 @@
 
 A second model reviews the planner like a strict compliance reviewer before the
 analyst sees the proposal. A ``block`` verdict routes the case to manual review;
-``revise`` triggers at most one planner revision pass. The critic is advisory in
+``revise`` triggers up to two planner revision passes, each re-reviewed. The critic is advisory in
 one direction only: it can make the outcome stricter, never more permissive.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -61,7 +62,12 @@ def run(
             schema_name="critic_output",
             json_schema=schemas.json_schema(schemas.CriticOutput, "critic_output")["schema"],
             max_tokens=650,
-            cache_key=f"critic:{exception['id']}",
+            cache_key=(
+                f"critic:{exception['id']}:"
+                + hashlib.sha1(
+                    json.dumps(compact, sort_keys=True, default=str).encode()
+                ).hexdigest()[:12]
+            ),
         )
         output = schemas.validate(schemas.CriticOutput, dict(result)).model_dump()
     except (llm_client.LLMError, schemas.SchemaRejected) as exc:

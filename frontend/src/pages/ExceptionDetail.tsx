@@ -21,7 +21,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { ConfidenceRing, Countdown } from "../components/charts";
-import { AgentTraceReplay, ConfidenceBars, CriticCard, WhatIfPanel } from "../components/ai";
+import { AgentTraceReplay, AlternativesPanel, ConfidenceBars, CriticCard, RootCausePanel } from "../components/ai";
 import {
   CopyButton,
   EmptyState,
@@ -274,6 +274,14 @@ export function ExceptionPage() {
                   />
                 )}
 
+                <div className="mt-4">
+                  <RootCausePanel
+                    analysis={data.root_cause_analysis}
+                    detection={data.exception_detection}
+                    completeness={data.investigation_completeness}
+                  />
+                </div>
+
                 <div className="mt-5 rounded-lg border border-white/[0.07] bg-white/[0.018]">
                   <div className="flex items-center justify-between border-b border-white/[0.06] px-3.5 py-2">
                     <span className="eyebrow">Draft partner message</span>
@@ -307,8 +315,13 @@ export function ExceptionPage() {
                   </details>
                 )}
 
-                {proposal.status === "pending" && (
-                  <WhatIfPanel proposalId={proposal.id} currentAction={proposal.proposed_action} />
+                {data.alternative_actions.length > 0 && (
+                  <AlternativesPanel
+                    items={data.alternative_actions}
+                    proposalId={proposal.id}
+                    currentAction={proposal.proposed_action}
+                    counts={data.alternative_status_counts}
+                  />
                 )}
 
                 {proposal.status !== "pending" && proposal.status !== "blocked" && (

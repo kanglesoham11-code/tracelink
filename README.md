@@ -153,13 +153,17 @@ or sent to the browser.
    compact payloads.
 5. **Confidence breakdown** — evidence strength, rule match, custody completeness, partner history,
    ambiguity penalty (with tooltips).
-6. **Red-team critic** — verdict and concerns before approval.
-7. **Cited evidence** — click any event id to inspect the raw EPCIS document.
-8. **What if?** — compare an alternative action; advisory only, status unchanged.
-9. **Partner risk** — deterministic 0–100 score with a Groq explanation.
-10. **Ask Sentinel** — natural language → typed filters; the model never writes SQL.
-11. **Prompt-injection test** — injected EPCIS payload, zero cross-tenant leaks, audited.
-12. **Approve** — identity, note, hash-chained audit, partner message released; corrective EPCIS
+6. **Root-cause hypotheses** — the rule confirms the exception; the cause is classified separately
+   as confirmed, probable, possible or unknown, with contradictory and missing evidence.
+7. **Red-team critic** — verdict and concerns before approval.
+8. **Cited evidence** — click any event id to inspect the raw EPCIS document.
+9. **What if?** — every alternative action has its own status (recommended, conditional, not
+   recommended, insufficient evidence, blocked by policy). Re-checking is advisory; approval is
+   still required.
+10. **Partner risk** — deterministic 0–100 score with a Groq explanation.
+11. **Ask Sentinel** — natural language → typed filters; the model never writes SQL.
+12. **Prompt-injection test** — injected EPCIS payload, zero cross-tenant leaks, audited.
+13. **Approve** — identity, note, hash-chained audit, partner message released; corrective EPCIS
     remains a draft.
 
 ---
@@ -238,6 +242,7 @@ backend/app/
     investigator_agent.py
     resolution_planner_agent.py
     critic_agent.py
+    assessment.py          deterministic root-cause classes + per-action statuses
     pipeline.py            orchestration + trace persistence
     guardrail.py           deterministic policy checks
     partner_risk.py        deterministic score + optional explanation
@@ -298,10 +303,13 @@ cd backend
 ../.venv/Scripts/python.exe -m pytest -q
 ```
 
-51 tests cover detection, tenant isolation, the five original security controls, prompt injection,
+67 tests cover detection, tenant isolation, the five original security controls, prompt injection,
 human decisions, API auth, evaluation, plus the AI layer: schema rejection, four-agent trace,
 rate-limit fallback, unsupported citations, E5/E8 downgrade attempts, critic block routing, health
 key leakage, NL-query SQL safety, what-if immutability, injection test and partner risk scope.
+The assessment suite adds all-ten-type alternative statuses, evidence-dependent E6 statuses, a
+mandatory-escalation check, a no-completed-action claim check and a read-only EXC-00073 regression
+(SHP-00880 current, SHP-00554 used only because the same serial is verified there).
 Groq is faked in tests so they run offline and free.
 
 ---

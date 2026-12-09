@@ -100,7 +100,7 @@ def triage(exception: dict[str, Any], shipment: dict[str, Any]) -> dict[str, Any
         )
     elif exception["type"] in ("E1", "E7"):
         rationale = (
-            "The physical or digital side of the handoff is missing. Product stays in quarantine "
+            "The physical or digital side of the handoff is missing. Product must stay on hold "
             "until the counterparty supplies the missing record."
         )
     elif exception["type"] in ("E2", "E3", "E9", "E10"):
@@ -368,7 +368,7 @@ def resolve(
             f"{len(detail.get('missing_on_receipt') or []) or 'one or more'} serial numbers that have no "
             "commissioning record in the network. "
             f"Please confirm the commissioning file was uploaded and re-send it, quoting serial "
-            f"{exception['subject']}. The affected units remain quarantined until the record is verified."
+            f"{exception['subject']}. The affected units will remain on hold until the record is verified."
         )
     elif exc_type == "E2":
         narrative = (
@@ -380,7 +380,7 @@ def resolve(
             f"Shipment {shipment_id} ({product_name}, PO {po}, received {_fmt_date(shipment.get('receive_date'))}) "
             f"was transmitted with lot {asn_lot} on the transaction information, but the EPCIS record "
             f"and the physical labels both state lot {epcis_lot}. Please issue a corrected ASN for these "
-            f"{qty} units. Product is on hold pending your correction."
+            f"{qty} units. Product will stay on hold pending your correction."
         )
     elif exc_type == "E3":
         narrative = (
@@ -392,7 +392,7 @@ def resolve(
             f"Shipment {shipment_id} (PO {po}) was received with expiry {line.get('expiry_date')} on the "
             f"transaction information, while the lot master for {epcis_lot} states "
             f"{shipment.get('expiry_date')}. Please confirm which date is correct and re-send the ASN. "
-            "The units stay on hold until the expiry is reconciled."
+            "The units will stay on hold until the expiry is reconciled."
         )
     elif exc_type == "E4":
         case = (detail.get("case") or "").split(":")[-1]
@@ -406,7 +406,7 @@ def resolve(
             f"Case {case} on shipment {shipment_id} (PO {po}) lists "
             f"{len(detail.get('packed') or [])} units at packing but {len(detail.get('received') or [])} at "
             f"receipt. {missing} serials were unpacked and not re-aggregated. Please send a corrected "
-            "packing event covering the case contents at ship time. The case remains on hold."
+            "packing event covering the case contents at ship time. The case will remain on hold."
         )
     elif exc_type == "E5":
         if code == "SERIAL_REUSE_BUG":
@@ -424,8 +424,8 @@ def resolve(
             )
         message = (
             f"Serial {exception['subject']} on shipment {shipment_id} is active elsewhere in the network "
-            f"({', '.join(detail.get('shipments') or [])}). The affected units are quarantined and a "
-            "suspect-product investigation has been opened with a 24 hour notification clock. Please "
+            f"({', '.join(detail.get('shipments') or [])}). On approval, the affected units will be held "
+            "and a suspect-product investigation will open with a 24 hour notification clock. Please "
             "confirm your commissioning records for this serial immediately."
         )
     elif exc_type == "E6":
@@ -450,7 +450,7 @@ def resolve(
             message = (
                 f"Shipment {shipment_id} (PO {po}, {qty} units) was received at {dest.get('name')} with no "
                 "corresponding shipping event. Please transmit the missing EPCIS shipping event. The units "
-                "remain quarantined until the record is received."
+                "will remain on hold until the record is received."
             )
     elif exc_type == "E7":
         narrative = (
@@ -484,8 +484,8 @@ def resolve(
             )
         message = (
             f"Serial {exception['subject']} on shipment {shipment_id} was decommissioned before dispatch and "
-            "is not eligible for distribution. The unit is quarantined and a suspect-product investigation "
-            "has been opened. Please explain the decommissioning record and confirm the disposition of the "
+            "is not eligible for distribution. Sentinel proposes a hold and a suspect-product investigation. "
+            "Please explain the decommissioning record and confirm the disposition of the "
             "remaining units on this shipment."
         )
     elif exc_type == "E9":
@@ -497,7 +497,7 @@ def resolve(
         message = (
             f"Shipment {shipment_id} (PO {po}) was routed to {detail.get('destination_on_event')} in the "
             f"EPCIS shipping event, but the receiving location is {detail.get('expected_destination')}. "
-            "Please correct the destination GLN on the shipping event. Product is on hold until the "
+            "Please correct the destination GLN on the shipping event. Product will stay on hold until the "
             "record matches the physical delivery."
         )
     else:  # E10

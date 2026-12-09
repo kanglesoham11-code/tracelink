@@ -2,18 +2,34 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Ban,
   BrainCircuit,
+  CheckCircle2,
   ChevronRight,
+  CircleHelp,
   FlaskConical,
   Gauge,
+  MinusCircle,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Swords,
   Terminal,
+  XCircle,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { useApi } from "../lib/useApi";
-import type { AgentRun, ConfidenceBreakdown, CriticReview, TraceEvent } from "../types";
+import type {
+  AgentRun,
+  AlternativeAction,
+  AlternativeStatus,
+  ConfidenceBreakdown,
+  CriticReview,
+  ExceptionDetection,
+  RootCauseAnalysis,
+  RootCauseClass,
+  TraceEvent,
+} from "../types";
 import { Panel, PanelHeader, Spinner, useToast } from "../components/ui";
 
 const BREAKDOWN_LABELS: [keyof ConfidenceBreakdown, string, string][] = [
@@ -270,6 +286,266 @@ export function WhatIfPanel({ proposalId, currentAction }: { proposalId: string;
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+const ALT_STYLE: Record<AlternativeStatus, { tone: string; icon: typeof CheckCircle2 }> = {
+  RECOMMENDED: { tone: "chip-mint", icon: CheckCircle2 },
+  CONDITIONALLY_RECOMMENDED: { tone: "chip-amber", icon: CircleHelp },
+  NOT_RECOMMENDED: { tone: "chip-steel", icon: MinusCircle },
+  INSUFFICIENT_EVIDENCE: { tone: "chip-steel", icon: CircleHelp },
+  BLOCKED_BY_POLICY: { tone: "chip-crimson", icon: Ban },
+};
+
+const CLASS_TONE: Record<RootCauseClass, string> = {
+  CONFIRMED: "chip-mint",
+  PROBABLE: "chip-amber",
+  POSSIBLE: "chip-steel",
+  UNKNOWN: "chip-crimson",
+};
+
+export function RootCausePanel({
+  analysis,
+  detection,
+  completeness,
+}: {
+  analysis: RootCauseAnalysis | null;
+  detection: ExceptionDetection | null;
+  completeness: number;
+}) {
+  if (!analysis) {
+    return (
+      <Panel>
+        <PanelHeader eyebrow="Investigation" title="Root-cause hypotheses" />
+        <div className="mt-2 text-[10.5px] text-mist-600">
+          Runs with the investigation. Detection and root cause are shown separately.
+        </div>
+      </Panel>
+    );
+  }
+  return (
+    <Panel flush>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5">
+        <div>
+          <div className="eyebrow mb-1">Investigation</div>
+          <h2 className="flex items-center gap-2 text-[13px] font-semibold text-mist-100">
+            <BrainCircuit size={13} className="text-steel" /> Root-cause hypotheses
+          </h2>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {detection && <span className="chip chip-mint">Exception {detection.classification.toLowerCase()}</span>}
+          <span className={`chip ${CLASS_TONE[analysis.classification]}`}>
+            Root cause {analysis.classification.toLowerCase()}
+          </span>
+          <span className="mono text-[9px] text-mist-600">
+            {Math.round(completeness * 100)}% complete
+          </span>
+        </div>
+      </div>
+      <div className="border-t border-white/[0.055] px-5 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mono text-[9px] text-mist-500">{analysis.code}</span>
+          <span className="text-[11.5px] leading-relaxed text-mist-200">{analysis.statement}</span>
+        </div>
+        <p className="mt-1.5 text-[9.5px] leading-relaxed text-mist-600">
+          The exception is proven by the deterministic rule. The cause is a separate judgement and is
+          not inflated to match it.
+        </p>
+        {analysis.alternatives.length > 0 && (
+          <div className="mt-2.5 space-y-1.5 border-t border-white/[0.05] pt-2.5">
+            {analysis.alternatives.map((item) => (
+              <div key={item.code} className="flex items-start gap-2">
+                <span className={`chip shrink-0 ${CLASS_TONE[item.classification]}`}>
+                  {item.classification.toLowerCase()}
+                </span>
+                <div className="min-w-0">
+                  <div className="mono text-[8.5px] text-mist-500">
+                    {item.code} · {Math.round(item.likelihood * 100)}%
+                  </div>
+                  <div className="text-[10.5px] leading-relaxed text-mist-400">{item.statement}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {(analysis.contradictory_evidence.length > 0 || analysis.missing_evidence.length > 0) && (
+          <div className="mt-2.5 grid gap-2 border-t border-white/[0.05] pt-2.5 sm:grid-cols-2">
+            {analysis.contradictory_evidence.length > 0 && (
+              <div>
+                <div className="eyebrow !text-[9px]">Contradictory evidence</div>
+                {analysis.contradictory_evidence.map((item) => (
+                  <div key={item} className="mt-1 flex items-start gap-1.5 text-[9.5px] leading-relaxed text-[#d9b48c]">
+                    <AlertTriangle size={9} className="mt-0.5 shrink-0" /> {item}
+                  </div>
+                ))}
+              </div>
+            )}
+            {analysis.missing_evidence.length > 0 && (
+              <div>
+                <div className="eyebrow !text-[9px]">Missing evidence</div>
+                {analysis.missing_evidence.map((item) => (
+                  <div key={item} className="mt-1 flex items-start gap-1.5 text-[9.5px] leading-relaxed text-mist-500">
+                    <CircleHelp size={9} className="mt-0.5 shrink-0" /> {item}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+export function AlternativesPanel({
+  items,
+  proposalId,
+  currentAction,
+  counts,
+}: {
+  items: AlternativeAction[];
+  proposalId: string;
+  currentAction: string;
+  counts: Record<AlternativeStatus, number>;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [simulation, setSimulation] = useState<{ action: string; payload: Record<string, unknown> } | null>(null);
+  const { push } = useToast();
+
+  const simulate = async (action: string) => {
+    setBusy(action);
+    setSimulation(null);
+    try {
+      const payload = await api.post<Record<string, unknown>>(`/proposals/${proposalId}/whatif`, { action });
+      setSimulation({ action, payload });
+    } catch (err) {
+      push({ title: "Assessment failed", body: err instanceof Error ? err.message : "Unknown error", tone: "error" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-lg border border-white/[0.07] bg-white/[0.015]">
+      <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
+        <Sparkles size={12} className="text-steel" />
+        <span className="eyebrow">What if I choose another action?</span>
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          {counts.RECOMMENDED > 0 && <span className="chip chip-mint">{counts.RECOMMENDED} recommended</span>}
+          {counts.CONDITIONALLY_RECOMMENDED > 0 && (
+            <span className="chip chip-amber">{counts.CONDITIONALLY_RECOMMENDED} conditional</span>
+          )}
+          {counts.BLOCKED_BY_POLICY > 0 && (
+            <span className="chip chip-crimson">{counts.BLOCKED_BY_POLICY} blocked</span>
+          )}
+        </div>
+      </div>
+      <div className="border-t border-white/[0.055]">
+        {items.map((item) => {
+          const style = ALT_STYLE[item.status];
+          const Icon = style.icon;
+          const expanded = open === item.action;
+          return (
+            <div key={item.action} className="border-b border-white/[0.04] last:border-0">
+              <button
+                className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/[0.02]"
+                onClick={() => setOpen(expanded ? null : item.action)}
+              >
+                <Icon size={13} className="mt-0.5 shrink-0 text-mist-400" />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11.5px] font-medium text-mist-200">{item.label}</span>
+                    <span className={`chip ${style.tone}`}>{item.status.replace(/_/g, " ").toLowerCase()}</span>
+                    {item.mandatory && <span className="chip chip-crimson">policy</span>}
+                    {item.is_proposed && <span className="chip">current</span>}
+                  </span>
+                  <span className="mt-1 block text-[10px] leading-relaxed text-mist-500">{item.reasoning}</span>
+                </span>
+                <ChevronRight
+                  size={11}
+                  className={`mt-1 shrink-0 text-mist-600 transition ${expanded ? "rotate-90" : ""}`}
+                />
+              </button>
+              {expanded && (
+                <div className="px-3.5 pb-3 pl-9">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <AltList title="Benefits" items={item.benefits} tone="text-mint/80" />
+                    <AltList title="Operational risk" items={item.operational_risks} tone="text-[#d9b48c]" />
+                    <AltList title="Compliance risk" items={item.compliance_risks} tone="text-[#d99c9c]" />
+                    <AltList title="Preconditions" items={item.preconditions} tone="text-mist-400" />
+                    <AltList title="Missing information" items={item.missing_information} tone="text-mist-500" />
+                  </div>
+                  {item.what_would_change && (
+                    <div className="mt-2 text-[9.5px] leading-relaxed text-mist-500">
+                      <span className="text-mist-400">Would change the recommendation:</span>{" "}
+                      {item.what_would_change}
+                    </div>
+                  )}
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      disabled={busy !== null}
+                      onClick={() => simulate(item.action)}
+                    >
+                      {busy === item.action ? <Spinner /> : <ArrowRight size={10} />} Re-check this action
+                    </button>
+                    {item.supporting_evidence_ids.length > 0 && (
+                      <span className="mono text-[8.5px] text-mist-600">
+                        {item.supporting_evidence_ids.length} cited events
+                      </span>
+                    )}
+                    {currentAction === item.action && <span className="chip chip-mint">proposed</span>}
+                  </div>
+                  {simulation?.action === item.action && (
+                    <div className="mt-2 space-y-1 rounded border border-white/[0.06] bg-ink-1000/40 px-2.5 py-2">
+                      <div className="flex items-center gap-2">
+                        <span className={`chip ${simulation.payload.recommended_or_not ? "chip-mint" : "chip-amber"}`}>
+                          {simulation.payload.recommended_or_not ? "recommended" : "not recommended"}
+                        </span>
+                        <span className="text-[9px] text-mist-600">
+                          advisory only · proposal and case status unchanged
+                        </span>
+                      </div>
+                      <div className="text-[10px] leading-relaxed text-mist-500">
+                        {String(simulation.payload.reason ?? "")}
+                      </div>
+                      <div className="text-[10px] leading-relaxed text-mist-500">
+                        <span className="text-mist-300">Benefit:</span> {String(simulation.payload.expected_benefit ?? "")}
+                      </div>
+                      <div className="text-[10px] leading-relaxed text-mist-500">
+                        <span className="text-mist-300">Risks:</span>{" "}
+                        {String(simulation.payload.operational_risk ?? "")}{" "}
+                        {String(simulation.payload.compliance_risk ?? "")}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex items-start gap-1.5 border-t border-white/[0.055] px-3.5 py-2 text-[9px] leading-relaxed text-mist-600">
+        <ShieldCheck size={10} className="mt-0.5 shrink-0" />
+        Each alternative is checked against the same evidence and policy as the proposal. Adopting one
+        still needs analyst approval and cannot bypass mandatory escalation.
+      </div>
+    </div>
+  );
+}
+
+function AltList({ title, items, tone }: { title: string; items: string[]; tone: string }) {
+  if (!items.length) return null;
+  return (
+    <div>
+      <div className="eyebrow !text-[9px]">{title}</div>
+      {items.map((item) => (
+        <div key={item} className={`mt-0.5 text-[9.5px] leading-relaxed ${tone}`}>
+          {item}
+        </div>
+      ))}
     </div>
   );
 }

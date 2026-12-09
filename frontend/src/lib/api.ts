@@ -1,4 +1,11 @@
 const TOKEN_KEY = "sentinel.token";
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
+
+function buildApiUrl(path: string): string {
+  const cleanPath = path.replace(/^\/+/, "");
+  const apiPath = cleanPath ? `/api/${cleanPath}` : "/api";
+  return API_BASE_URL ? `${API_BASE_URL}${apiPath}` : apiPath;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -24,7 +31,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...(init?.headers as Record<string, string>),
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(`/api${path}`, { ...init, headers });
+  const response = await fetch(buildApiUrl(path), { ...init, headers });
   if (response.status === 401) {
     setToken(null);
     window.dispatchEvent(new CustomEvent("sentinel:unauthorized"));

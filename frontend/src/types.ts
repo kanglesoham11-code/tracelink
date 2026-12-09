@@ -99,6 +99,57 @@ export interface CriticReview {
   status?: string;
 }
 
+export type RootCauseClass = "CONFIRMED" | "PROBABLE" | "POSSIBLE" | "UNKNOWN";
+
+export interface RootCauseHypothesis {
+  code: string;
+  statement: string;
+  classification: RootCauseClass;
+  likelihood: number;
+  supporting_evidence_ids: string[];
+}
+
+export interface RootCauseAnalysis {
+  classification: RootCauseClass;
+  code: string;
+  statement: string;
+  confidence: number;
+  supporting_evidence_ids: string[];
+  contradictory_evidence: string[];
+  missing_evidence: string[];
+  alternatives: RootCauseHypothesis[];
+}
+
+export interface ExceptionDetection {
+  classification: "CONFIRMED";
+  rule: string;
+  summary: string;
+  evidence_event_ids: string[];
+}
+
+export type AlternativeStatus =
+  | "RECOMMENDED"
+  | "CONDITIONALLY_RECOMMENDED"
+  | "NOT_RECOMMENDED"
+  | "INSUFFICIENT_EVIDENCE"
+  | "BLOCKED_BY_POLICY";
+
+export interface AlternativeAction {
+  action: string;
+  label: string;
+  status: AlternativeStatus;
+  reasoning: string;
+  supporting_evidence_ids: string[];
+  benefits: string[];
+  operational_risks: string[];
+  compliance_risks: string[];
+  preconditions: string[];
+  missing_information: string[];
+  what_would_change: string;
+  mandatory: boolean;
+  is_proposed?: boolean;
+}
+
 export interface TraceEvent {
   id: number;
   run_id: string;
@@ -221,6 +272,11 @@ export interface ExceptionDetail {
   commercial: { po_number: string; line: Record<string, any> | null };
   partner_history: { partner: Party | null; exceptions: number; by_type: Record<string, number> };
   proposal: Proposal | null;
+  root_cause_analysis: RootCauseAnalysis | null;
+  exception_detection: ExceptionDetection | null;
+  alternative_actions: AlternativeAction[];
+  alternative_status_counts: Record<AlternativeStatus, number>;
+  investigation_completeness: number;
   run: AgentRun | null;
   trace: TraceEvent[];
   audit: AuditEntry[];
