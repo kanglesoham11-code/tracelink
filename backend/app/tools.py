@@ -33,7 +33,7 @@ def is_event_visible(conn: PgConnection, event_id: str, tenant_id: str) -> bool:
     ).fetchone()
     if not row:
         return False
-    submitting, biz_step, shipment_id, source, dest = row
+    submitting, biz_step, shipment_id, source, dest = row[0], row[1], row[2], row[3], row[4]
     if shipment_id is None:
         # Serial-level history (commissioning) belongs to the tenant that wrote it.
         return submitting == tenant_id
