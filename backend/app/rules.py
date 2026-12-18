@@ -343,11 +343,11 @@ def detect_all(
                 " detected_at, summary, detail, evidence, truth_code, truth_ambiguous, updated_at)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    exc_id, finding["type"], meta["severity"], int(meta["suspect"]), "open",
+                    exc_id, finding["type"], meta["severity"], bool(meta["suspect"]), "open",
                     shipment_id, finding["subject"], now_iso(), finding["summary"],
                     json.dumps(finding["detail"]), json.dumps(finding["evidence"]),
                     truth["code"] if truth else None,
-                    int(truth["ambiguous"]) if truth else 0,
+                    bool(truth["ambiguous"]) if truth else False,
                     now_iso(),
                 ),
             )

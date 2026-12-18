@@ -60,16 +60,16 @@ FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "di
 
 def _bootstrap_pipelines(exception_rows: list[tuple[str, str]]) -> None:
     """Populate initial deterministic proposals in the background after startup."""
-    with db() as conn:
-        for exception_id, dest_tenant in exception_rows:
-            ctx = _tenant_context(conn, dest_tenant, "compliance_analyst")
-            try:
+    for exception_id, dest_tenant in exception_rows:
+        try:
+            with db() as conn:
+                ctx = _tenant_context(conn, dest_tenant, "compliance_analyst")
                 run_pipeline(
                     conn, exception_id, ctx, llm=LLMClient(conn=conn), actor="sentinel-bootstrap",
                     allow_ai=False,
                 )
-            except Exception as exc:  # noqa: BLE001 - bootstrap must not fail on one bad case
-                print(f"[bootstrap] pipeline failed for {exception_id}: {exc}")
+        except Exception as exc:  # noqa: BLE001 - bootstrap must not fail on one bad case
+            print(f"[bootstrap] pipeline failed for {exception_id}: {exc}")
 
 
 def _bootstrap() -> None:
@@ -515,7 +515,7 @@ def list_exceptions(
         params.append(severity)
     if suspect is not None:
         clauses.append("e.suspect = ?")
-        params.append(int(suspect))
+        params.append(bool(suspect))
     if q:
         clauses.append("(e.id LIKE ? OR e.shipment_id LIKE ? OR e.summary LIKE ? OR s.po_number LIKE ?)")
         needle = f"%{q}%"
