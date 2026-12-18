@@ -438,7 +438,7 @@ class Simulator:
                 self.conn.execute(
                     "INSERT INTO serials (sgtin, gtin, lot_id, commissioned, disposition, owner_tenant_id, location_gln)"
                     " VALUES (?,?,?,?,?,?,?)",
-                    (extra, gtin, lot_id, 1, "active", mfr.id, mfr.gln),
+                    (extra, gtin, lot_id, True, "active", mfr.id, mfr.gln),
                 )
             shipped_units = [*shipped_units, *extras]
 

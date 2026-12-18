@@ -457,7 +457,7 @@ def run_pipeline(
             confidence, final_action or internal_action,
             json.dumps(plan["evidence_event_ids"]),
             plan["draft_partner_message"], json.dumps(draft),
-            1, status, json.dumps(guardrail), created_at,
+            True, status, json.dumps(guardrail), created_at,
             json.dumps(plan.get("confidence_breakdown") or breakdown),
             json.dumps({**critic, "status": review["status"]}),
             json.dumps({

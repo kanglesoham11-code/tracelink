@@ -701,7 +701,7 @@ def run_pipeline(
             confidence, final_action or plan["proposed_action"],
             json.dumps(investigation["evidence_event_ids"]),
             plan["draft_partner_message"], json.dumps(draft),
-            1, status, json.dumps(guardrail), created_at,
+            True, status, json.dumps(guardrail), created_at,
         ),
     )
     latency_ms = int((time.perf_counter() - started) * 1000)
