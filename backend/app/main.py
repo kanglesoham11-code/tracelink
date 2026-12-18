@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import random
-import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -36,14 +35,16 @@ from .agents import assessment, injection_test, nl_query, partner_risk, whatif
 from .agents.llm_client import LLMClient as AgentLLMClient
 from .auth import current_claims, current_tenant, issue_token
 from .db import (
-    DB_PATH,
+    PgConnection,
     append_audit,
+    close_pool,
     connect,
     db,
     init_db,
     now_iso,
     one,
     rows,
+    set_tenant_context,
     verify_audit_chain,
 )
 from .epcis import EPCISDocument, iso, utcnow
@@ -102,7 +103,10 @@ def _bootstrap() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _bootstrap()
-    yield
+    try:
+        yield
+    finally:
+        close_pool()
 
 
 app = FastAPI(
@@ -211,7 +215,7 @@ def _proposal_summary(proposal: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _exception_row(conn: sqlite3.Connection, exception_id: str, ctx: TenantContext) -> dict[str, Any]:
+def _exception_row(conn: PgConnection, exception_id: str, ctx: TenantContext) -> dict[str, Any]:
     row = one(
         conn,
         "SELECT e.*, s.source_tenant_id, s.dest_tenant_id, s.source_gln, s.dest_gln, s.gtin,"
@@ -226,7 +230,7 @@ def _exception_row(conn: sqlite3.Connection, exception_id: str, ctx: TenantConte
     return row
 
 
-def _serialize_exception(conn: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any]:
+def _serialize_exception(conn: PgConnection, row: dict[str, Any]) -> dict[str, Any]:
     product = one(conn, "SELECT name, ndc, pack_size, strength FROM products WHERE gtin = ?", (row["gtin"],))
     source = one(conn, "SELECT id, name, type, gln FROM tenants WHERE id = ?", (row["source_tenant_id"],))
     dest = one(conn, "SELECT id, name, type, gln FROM tenants WHERE id = ?", (row["dest_tenant_id"],))
@@ -343,9 +347,12 @@ def overview(ctx: TenantContext = Depends(current_tenant)) -> dict[str, Any]:
         params = (ctx.tenant_id, ctx.tenant_id)
         totals = one(
             conn,
-            f"SELECT COUNT(*) total, SUM(e.status IN ('open','awaiting_approval','needs_human','investigating')) open,"
-            f" SUM(e.status = 'awaiting_approval') awaiting, SUM(e.suspect = 1 AND e.status NOT IN ('resolved','closed')) suspect,"
-            f" SUM(e.status = 'resolved') resolved, SUM(e.status = 'closed') closed {scope}",
+            f"SELECT COUNT(*) total,"
+            f" SUM(CASE WHEN e.status IN ('open','awaiting_approval','needs_human','investigating') THEN 1 ELSE 0 END) open,"
+            f" SUM(CASE WHEN e.status = 'awaiting_approval' THEN 1 ELSE 0 END) awaiting,"
+            f" SUM(CASE WHEN e.suspect AND e.status NOT IN ('resolved','closed') THEN 1 ELSE 0 END) suspect,"
+            f" SUM(CASE WHEN e.status = 'resolved' THEN 1 ELSE 0 END) resolved,"
+            f" SUM(CASE WHEN e.status = 'closed' THEN 1 ELSE 0 END) closed {scope}",
             params,
         ) or {}
         mix = rows(
@@ -358,7 +365,7 @@ def overview(ctx: TenantContext = Depends(current_tenant)) -> dict[str, Any]:
         )
         throughput = rows(
             conn,
-            "SELECT substr(v.event_time, 1, 10) day, COUNT(*) events FROM events v"
+            "SELECT to_char(v.event_time AT TIME ZONE 'UTC', 'YYYY-MM-DD') day, COUNT(*) events FROM events v"
             " JOIN shipments s ON s.id = v.shipment_id"
             " WHERE (s.source_tenant_id = ? OR s.dest_tenant_id = ?)"
             " GROUP BY day ORDER BY day DESC LIMIT 14",
@@ -366,7 +373,7 @@ def overview(ctx: TenantContext = Depends(current_tenant)) -> dict[str, Any]:
         )
         exception_days = rows(
             conn,
-            f"SELECT substr(e.detected_at, 1, 10) day, COUNT(*) count {scope} GROUP BY day ORDER BY day DESC LIMIT 14",
+            f"SELECT to_char(e.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') day, COUNT(*) count {scope} GROUP BY day ORDER BY day DESC LIMIT 14",
             params,
         )
         queue = rows(
@@ -401,7 +408,7 @@ def overview(ctx: TenantContext = Depends(current_tenant)) -> dict[str, Any]:
             " FROM shipments s JOIN tenants src ON src.id = s.source_tenant_id"
             " JOIN tenants dst ON dst.id = s.dest_tenant_id"
             " WHERE (s.source_tenant_id = ? OR s.dest_tenant_id = ?)"
-            " GROUP BY s.source_tenant_id, s.dest_tenant_id ORDER BY shipments DESC",
+            " GROUP BY s.source_tenant_id, src.name, src.type, s.dest_tenant_id, dst.name, dst.type ORDER BY shipments DESC",
             params,
         )
         deadline_rows = rows(
@@ -410,7 +417,7 @@ def overview(ctx: TenantContext = Depends(current_tenant)) -> dict[str, Any]:
             " FROM exceptions e JOIN shipments s ON s.id = e.shipment_id"
             " JOIN proposals pr ON pr.id = (SELECT id FROM proposals WHERE exception_id = e.id"
             " ORDER BY created_at DESC LIMIT 1)"
-            " WHERE (s.source_tenant_id = ? OR s.dest_tenant_id = ?) AND e.suspect = 1"
+            " WHERE (s.source_tenant_id = ? OR s.dest_tenant_id = ?) AND e.suspect"
             " AND e.status NOT IN ('resolved','closed') ORDER BY e.detected_at DESC LIMIT 5",
             params,
         )

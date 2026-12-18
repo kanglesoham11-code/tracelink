@@ -15,7 +15,6 @@ boundary.
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -25,7 +24,7 @@ from .db import append_audit
 PRIVATE_STEPS = {"commissioning", "packing", "unpacking", "decommissioning"}
 
 
-def is_event_visible(conn: sqlite3.Connection, event_id: str, tenant_id: str) -> bool:
+def is_event_visible(conn: PgConnection, event_id: str, tenant_id: str) -> bool:
     """Canonical visibility rule for one EPCIS event, used by tools and the guardrail."""
     row = conn.execute(
         "SELECT v.submitting_tenant_id, v.biz_step, v.shipment_id, s.source_tenant_id, s.dest_tenant_id"
@@ -64,7 +63,7 @@ class ToolCall:
 class ToolLayer:
     """Typed, tenant-scoped data access for one agent run."""
 
-    def __init__(self, conn: sqlite3.Connection, ctx: TenantContext) -> None:
+    def __init__(self, conn: PgConnection, ctx: TenantContext) -> None:
         self.conn = conn
         self.ctx = ctx
         self.calls: list[ToolCall] = []

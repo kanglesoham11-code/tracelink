@@ -1,14 +1,33 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-sentinel}"
+      POSTGRES_USER: "${POSTGRES_USER:-sentinel}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-sentinel}"
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sentinel} -d ${POSTGRES_DB:-sentinel}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   sentinel:
     build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
     environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-sentinel}:${POSTGRES_PASSWORD:-sentinel}@postgres:5432/${POSTGRES_DB:-sentinel}"
       SENTINEL_LLM_BACKEND: "${SENTINEL_LLM_BACKEND:-offline}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
       SENTINEL_SEED_SHIPMENTS: "900"
       SENTINEL_JWT_SECRET: "${SENTINEL_JWT_SECRET:-sentinel-development-secret-not-for-production}"
-    volumes:
-      - sentinel-data:/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 10s
@@ -16,4 +35,4 @@ services:
       retries: 6
 
 volumes:
-  sentinel-data:
+  postgres-data:

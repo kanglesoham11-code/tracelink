@@ -16,7 +16,6 @@ Statuses follow the product contract:
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
@@ -86,7 +85,7 @@ def _hours_since(value: str | None) -> float | None:
     return (datetime.now(timezone.utc) - moment).total_seconds() / 3600
 
 
-def _serial_shipments(conn: sqlite3.Connection, sgtin: str) -> list[str]:
+def _serial_shipments(conn: PgConnection, sgtin: str) -> list[str]:
     """Verified shipment relationships for one serial. A similar id is not enough."""
     rows = conn.execute(
         "SELECT DISTINCT v.shipment_id FROM events v JOIN event_epcs e ON e.event_id = v.id"
@@ -144,7 +143,7 @@ def _hypothesis(
 
 def root_cause_analysis(
     *,
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     exception: dict[str, Any],
     shipment: dict[str, Any],
     events: list[dict[str, Any]],
@@ -451,7 +450,7 @@ def root_cause_analysis(
 
 def alternative_actions(
     *,
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     exception: dict[str, Any],
     shipment: dict[str, Any],
     events: list[dict[str, Any]],
@@ -760,7 +759,7 @@ def alternative_actions(
 
 def assess(
     *,
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     exception: dict[str, Any],
     shipment: dict[str, Any],
     events: list[dict[str, Any]],

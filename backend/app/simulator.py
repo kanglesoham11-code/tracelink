@@ -13,12 +13,11 @@ from __future__ import annotations
 
 import json
 import random
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from .db import now_iso
+from .db import PgConnection, now_iso
 from .gs1 import make_gtin, make_sgtin, make_sgln, make_sscc
 
 # --------------------------------------------------------------------------- network
@@ -98,7 +97,7 @@ def _iso(dt: datetime) -> str:
 class Simulator:
     """Generates a network snapshot and writes it in one transaction."""
 
-    def __init__(self, conn: sqlite3.Connection, seed: int = 42, now: datetime | None = None) -> None:
+    def __init__(self, conn: PgConnection, seed: int = 42, now: datetime | None = None) -> None:
         self.conn = conn
         self.rng = random.Random(seed)
         self.seed = seed
@@ -108,7 +107,7 @@ class Simulator:
             (
                 conn.execute(
                     "SELECT COALESCE(MAX(CAST(SUBSTR(id, 5) AS INTEGER)), 0) FROM events"
-                    " WHERE id GLOB 'EVT-[0-9][0-9][0-9][0-9][0-9][0-9][0-9]'"
+                    " WHERE id ~ '^EVT-[0-9]{7}$'"
                 ).fetchone()
                 or [0]
             )[0]
@@ -117,7 +116,7 @@ class Simulator:
             (
                 conn.execute(
                     "SELECT COALESCE(MAX(CAST(SUBSTR(id, 5) AS INTEGER)), 0) FROM shipments"
-                    " WHERE id GLOB 'SHP-[0-9][0-9][0-9][0-9][0-9]'"
+                    " WHERE id ~ '^SHP-[0-9]{5}$'"
                 ).fetchone()
                 or [0]
             )[0]
@@ -207,15 +206,15 @@ class Simulator:
     def seed_static(self) -> None:
         for tenant in ALL_TENANTS:
             self.conn.execute(
-                "INSERT OR IGNORE INTO tenants (id, name, gln, company_prefix, type) VALUES (?,?,?,?,?)",
+                "INSERT INTO tenants (id, name, gln, company_prefix, type) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
                 (tenant.id, tenant.name, tenant.gln, tenant.prefix, tenant.type),
             )
         for idx, (name, ndc, pack, strength, item_ref, mfr_idx) in enumerate(PRODUCTS):
             prefix = MFRS[mfr_idx].prefix
             gtin = make_gtin(prefix, item_ref, "3")
             self.conn.execute(
-                "INSERT OR IGNORE INTO products (gtin, ndc, name, pack_size, strength, manufacturer_tenant_id)"
-                " VALUES (?,?,?,?,?,?)",
+                "INSERT INTO products (gtin, ndc, name, pack_size, strength, manufacturer_tenant_id)"
+                " VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                 (gtin, ndc, name, pack, strength, MFRS[mfr_idx].id),
             )
             lots = []
@@ -224,13 +223,13 @@ class Simulator:
                 lot_number = f"{prefix[-3:]}{idx+1:02d}{(n+1)*7:02d}"
                 expiry = (self.now + timedelta(days=240 + n * 90 + idx * 5)).date().isoformat()
                 self.conn.execute(
-                    "INSERT OR IGNORE INTO lots (id, gtin, lot_number, expiry_date) VALUES (?,?,?,?)",
+                    "INSERT INTO lots (id, gtin, lot_number, expiry_date) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
                     (lot_id, gtin, lot_number, expiry),
                 )
                 lots.append(lot_id)
             self._lot_cache[gtin] = lots
         # Keep the original seed; ad-hoc demo shipments must not rewrite provenance.
-        self.conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('seed', ?)", (str(self.seed),))
+        self.conn.execute("INSERT INTO meta (key, value) VALUES ('seed', ?) ON CONFLICT DO NOTHING", (str(self.seed),))
 
     # ------------------------------------------------------------------ shipments
     def _next_serial(self, gtin: str) -> int:
@@ -322,7 +321,7 @@ class Simulator:
 
         # --- commissioning (manufacturer private)
         for offset, unit in enumerate(units):
-            commissioned = 0 if unit in skip_commission else 1
+            commissioned = False if unit in skip_commission else True
             self.conn.execute(
                 "INSERT INTO serials (sgtin, gtin, lot_id, commissioned, disposition, owner_tenant_id, location_gln)"
                 " VALUES (?,?,?,?,?,?,?)",
@@ -402,7 +401,7 @@ class Simulator:
                 location_gln=decommission_gln,
             )
             self.conn.execute(
-                "UPDATE serials SET decommissioned = 1, disposition = 'inactive' WHERE sgtin = ?", (victim,)
+                "UPDATE serials SET decommissioned = TRUE, disposition = 'inactive' WHERE sgtin = ?", (victim,)
             )
 
         duplicate_units: list[str] = []
@@ -570,7 +569,7 @@ class Simulator:
             self.conn.execute(
                 "INSERT INTO faults (id, shipment_id, exception_type, root_cause_code, ambiguous)"
                 " VALUES (?,?,?,?,?)",
-                (fault["id"], shipment_id, fault_type, root_cause, int(ambiguous)),
+                (fault["id"], shipment_id, fault_type, root_cause, bool(ambiguous)),
             )
             faults = [fault]
         else:
@@ -578,13 +577,13 @@ class Simulator:
 
         # keep lots referenced so the CID can render master data
         self.conn.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES ('last_shipment', ?)", (shipment_id,)
+            "INSERT INTO meta (key, value) VALUES ('last_shipment', ?) ON CONFLICT DO NOTHING", (shipment_id,)
         )
         return faults
 
 
 def seed(
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     shipments: int = 600,
     seed_value: int = 42,
     now: datetime | None = None,

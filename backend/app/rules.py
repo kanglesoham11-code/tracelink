@@ -11,7 +11,6 @@ ingestion or re-running detection never duplicates an alert.
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
@@ -81,7 +80,7 @@ class ShipmentBundle:
         return ordered[:24]
 
 
-def load_bundles(conn: sqlite3.Connection) -> dict[str, ShipmentBundle]:
+def load_bundles(conn: PgConnection) -> dict[str, ShipmentBundle]:
     serials = {
         row["sgtin"]: row
         for row in rows(
@@ -113,7 +112,7 @@ def load_bundles(conn: sqlite3.Connection) -> dict[str, ShipmentBundle]:
     return bundles
 
 
-def epc_index(conn: sqlite3.Connection) -> dict[str, list[str]]:
+def epc_index(conn: PgConnection) -> dict[str, list[str]]:
     index: dict[str, list[str]] = defaultdict(list)
     for event_id, sgtin in conn.execute("SELECT event_id, sgtin FROM event_epcs"):
         index[event_id].append(sgtin)
@@ -121,7 +120,7 @@ def epc_index(conn: sqlite3.Connection) -> dict[str, list[str]]:
 
 
 def detect_all(
-    conn: sqlite3.Connection, bundles: dict[str, ShipmentBundle] | None = None
+    conn: PgConnection, bundles: dict[str, ShipmentBundle] | None = None
 ) -> list[dict]:
     """Run every rule over every shipment; persist new exceptions only."""
     bundles = bundles or load_bundles(conn)
@@ -365,7 +364,7 @@ def detect_all(
     return created
 
 
-def detection_report(conn: sqlite3.Connection) -> dict[str, Any]:
+def detection_report(conn: PgConnection) -> dict[str, Any]:
     """Precision / recall against injected labels at (shipment, type) granularity."""
     faults = rows(conn, "SELECT shipment_id, exception_type FROM faults")
     detected = rows(conn, "SELECT shipment_id, type FROM exceptions")

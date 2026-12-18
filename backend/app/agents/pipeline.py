@@ -19,7 +19,6 @@ still produced.
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
@@ -115,7 +114,7 @@ def _compact_exception(exception: dict[str, Any], shipment: dict[str, Any],
 
 
 def run_pipeline(
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     exception_id: str,
     ctx: TenantContext,
     llm: LLMClient | None = None,

@@ -138,7 +138,7 @@ Prompts carry compact summaries (detail lists become counts, evidence capped at 
 never raw database rows and never another tenant's events.
 
 The client enforces a per-minute request ceiling and token window, a daily request ceiling, one
-Groq job at a time, prompt-hash caching in SQLite, one retry for invalid JSON, and one retry after
+Groq job at a time, prompt-hash caching in PostgreSQL, one retry for invalid JSON, and one retry after
 `retry-after` on HTTP 429. The API key is read from the environment, never stored, logged, returned
 or sent to the browser.
 
@@ -222,7 +222,7 @@ report is measured, never hand-written.
 | Detection | plain Python E1–E10 | exhaustive, cheap, replayable, no model |
 | Agents | small modules in `backend/app/agents/` | one responsibility each, explicit prompts, no hidden logic |
 | Models | Groq OpenAI-compatible endpoint, optional Ollama | strict structured outputs, $0 offline default |
-| Data | SQLite (WAL) | zero infrastructure; custody queries stay readable |
+| Data | PostgreSQL 16 (Psycopg 3 + Alembic) | pooled persistence, JSONB payloads, GIN/B-tree indexes, RLS |
 | Auth | HS256 JWT with tenant claim | isolation boundary without an IdP |
 | Frontend | React 18 + TypeScript + Vite + Tailwind | dense analyst console, hand-built SVG charts |
 | Tests | pytest + FastAPI TestClient, fake Groq client | 51 tests, no network required |
@@ -296,6 +296,64 @@ All routes except health, tenant list and login require `Authorization: Bearer <
 
 ---
 
+## PostgreSQL Setup & Migrations
+
+PostgreSQL 16 is Sentinel's primary database. Configure `DATABASE_URL` in `.env` or your shell:
+
+```bash
+export DATABASE_URL=postgresql://sentinel:sentinel@localhost:5432/sentinel
+```
+
+### Local PostgreSQL + Alembic
+
+1. Create a PostgreSQL database (for example `sentinel`) and user.
+2. Run Alembic migrations from `backend/`:
+
+```bash
+cd backend
+../.venv/Scripts/python.exe -m alembic upgrade head
+```
+
+3. Start the backend (FastAPI also runs `alembic upgrade head` on startup and fails loudly if migrations fail):
+
+```bash
+cd backend
+../.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+### Docker Compose (PostgreSQL + Backend)
+
+```bash
+docker compose up --build
+```
+
+This starts PostgreSQL 16 (`postgres:16-alpine` with a persistent `postgres-data` volume and `pg_isready` healthcheck) and connects the Sentinel container via `DATABASE_URL=postgresql://sentinel:sentinel@postgres:5432/sentinel`.
+
+### Migrating Existing SQLite Data (`sentinel.db`)
+
+To transfer an existing SQLite database into PostgreSQL without modifying or deleting the original `.db` file:
+
+```bash
+cd backend
+../.venv/Scripts/python.exe -m app.migrate_sqlite --sqlite-path sentinel.db
+```
+
+The utility reads `sentinel.db` in read-only mode, transfers all 17 tables in dependency order, resets PostgreSQL identity sequences, and validates row counts and `audit_log` hash-chain integrity.
+
+### Render Deployment
+
+1. Create a **Render PostgreSQL** instance separately in the Render dashboard.
+2. Create a **Render Web Service** (Docker) pointing at this repository.
+3. Set the required environment variables on the Web Service:
+   - `DATABASE_URL` — Internal/External PostgreSQL URL from your Render PostgreSQL instance (`postgres://` is normalized automatically).
+   - `SENTINEL_JWT_SECRET` — strong random secret.
+   - `SENTINEL_LLM_BACKEND` — `offline` or `groq`.
+   - `GROQ_API_KEY` — required only when `SENTINEL_LLM_BACKEND=groq`.
+   - `CORS_ORIGINS` — optional comma-separated origins if frontend is hosted separately.
+4. The container runs `alembic upgrade head` and binds `0.0.0.0:${PORT:-8000}` automatically.
+
+---
+
 ## Tests
 
 ```bash
@@ -326,6 +384,6 @@ Groq is faked in tests so they run offline and free.
   decision does.
 - **No release action.** Corrective EPCIS events are drafts; approval records a decision and releases
   the partner message, but does not mutate partner data.
-- **SQLite** keeps the demo portable; the query shapes translate directly to Postgres.
+- **PostgreSQL** is the primary database (`DATABASE_URL`), with Alembic schema versioning and a standalone read-only SQLite-to-PostgreSQL data migration utility (`app.migrate_sqlite`).
 - The UI was exercised in a local Chromium preview for the main flows; not every filter permutation
   was clicked.

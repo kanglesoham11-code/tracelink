@@ -13,6 +13,5 @@ RUN pip install --no-cache-dir -r backend/requirements.txt
 COPY backend/ ./backend
 COPY --from=ui /ui/dist ./frontend/dist
 WORKDIR /app/backend
-ENV SENTINEL_DB=/data/sentinel.db
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

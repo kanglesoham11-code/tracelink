@@ -89,14 +89,16 @@ def calculate_partner_risk(
     params = (tenant_id, tenant_id, gln, gln, since)
     totals = one(
         conn,
-        "SELECT COUNT(*) total, SUM(e.suspect = 1) suspect,"
-        f" SUM(e.type = 'E6') late, SUM(e.status = 'resolved') resolved {scope}",
+        "SELECT COUNT(*) total,"
+        " SUM(CASE WHEN e.suspect THEN 1 ELSE 0 END) suspect,"
+        " SUM(CASE WHEN e.type = 'E6' THEN 1 ELSE 0 END) late,"
+        f" SUM(CASE WHEN e.status = 'resolved' THEN 1 ELSE 0 END) resolved {scope}",
         params,
     ) or {}
     by_type = rows(conn, f"SELECT e.type, COUNT(*) count {scope} GROUP BY e.type ORDER BY count DESC", params)
     decision = one(
         conn,
-        "SELECT AVG((julianday(e.updated_at) - julianday(e.detected_at)) * 24) hours"
+        "SELECT AVG(EXTRACT(EPOCH FROM (e.updated_at - e.detected_at)) / 3600.0) hours"
         f" {scope} AND e.status IN ('resolved','closed')",
         params,
     ) or {}

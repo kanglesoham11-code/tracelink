@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 
 def _load_dotenv() -> None:
@@ -41,6 +42,36 @@ _load_dotenv()
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 OLLAMA_URL = "http://localhost:11434/api/chat"
+
+
+def database_url() -> str:
+    """Return the configured PostgreSQL connection URL.
+
+    Normalizes ``postgres://`` (used by some managed hosts including Render)
+    to ``postgresql://`` for Psycopg 3 and SQLAlchemy compatibility, and
+    ensures ``sslmode=require`` for external Render PostgreSQL hosts when no
+    explicit ``sslmode`` parameter is provided.
+    """
+    raw = (os.environ.get("DATABASE_URL") or "").strip()
+    if raw.startswith("postgres://"):
+        raw = "postgresql://" + raw[len("postgres://"):]
+    if raw:
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        if host.endswith(".render.com") and "sslmode" not in query:
+            sep = "&" if parsed.query else ""
+            new_query = f"{parsed.query}{sep}sslmode=require"
+            raw = urlunparse(parsed._replace(query=new_query))
+    return raw
+
+
+def db_pool_min() -> int:
+    return max(1, int(os.environ.get("SENTINEL_DB_POOL_MIN", "1")))
+
+
+def db_pool_max() -> int:
+    return max(db_pool_min(), int(os.environ.get("SENTINEL_DB_POOL_MAX", "10")))
 
 
 def backend() -> str:

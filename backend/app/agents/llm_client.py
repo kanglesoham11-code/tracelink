@@ -134,7 +134,10 @@ class LLMClient:
         if self.conn is None:
             return
         self.conn.execute(
-            "INSERT OR REPLACE INTO llm_cache (cache_key, model, response, meta, created_at) VALUES (?,?,?,?,?)",
+            "INSERT INTO llm_cache (cache_key, model, response, meta, created_at) VALUES (?,?,?,?,?)"
+            " ON CONFLICT (cache_key) DO UPDATE SET"
+            " model = EXCLUDED.model, response = EXCLUDED.response,"
+            " meta = EXCLUDED.meta, created_at = EXCLUDED.created_at",
             (key, meta.model, json.dumps(response), json.dumps(meta.as_dict()), datetime.now(timezone.utc).isoformat()),
         )
         self.conn.commit()
@@ -165,7 +168,11 @@ class LLMClient:
             key = f"groq:tpd:{_day_key()}"
             row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
             total = int(row[0]) + tokens if row else tokens
-            self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, str(total)))
+            self.conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?)"
+                " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                (key, str(total)),
+            )
             self.conn.commit()
 
     def _daily_tokens(self) -> int:
@@ -188,7 +195,11 @@ class LLMClient:
         key = f"groq:rpd:{_day_key()}"
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         value = int(row[0]) + 1 if row else 1
-        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, str(value)))
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            (key, str(value)),
+        )
         self.conn.commit()
 
     # ------------------------------------------------------------------ transport

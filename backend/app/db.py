@@ -1,319 +1,306 @@
-"""SQLite persistence layer.
+"""PostgreSQL persistence layer (Psycopg 3 + connection pooling + Alembic).
 
-One file, WAL mode, no ORM. Sentinel's data is append-heavy EPCIS telemetry plus
-a small amount of workflow state, so hand-written SQL keeps the custody queries
-readable and the whole thing runnable with zero infrastructure.
+Replaces the original SQLite layer while preserving Sentinel's explicit SQL
+interface (``db()``, ``connect()``, ``rows()``, ``one()``, ``append_audit()``,
+``record_trace()``, ``verify_audit_chain()``).
 
-The audit log is hash chained (``prev_hash`` -> ``hash``) so tampering with any
-earlier row invalidates every later row.
+The audit log remains hash chained (``prev_hash`` -> ``hash``) so tampering
+with any earlier row invalidates every later row.
 """
 
 from __future__ import annotations
 
+import atexit
 import json
-import os
-import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-DB_PATH = Path(os.environ.get("SENTINEL_DB", Path(__file__).resolve().parent.parent / "sentinel.db"))
+import psycopg
+from psycopg.rows import tuple_row
+from psycopg_pool import ConnectionPool
+
+from . import config
+
+_pool_lock = threading.Lock()
 _init_lock = threading.Lock()
+_pool: ConnectionPool | None = None
+_pool_url: str | None = None
 
-SCHEMA = """
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
 
-CREATE TABLE IF NOT EXISTS tenants (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  gln TEXT NOT NULL,
-  company_prefix TEXT NOT NULL,
-  type TEXT NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS products (
-  gtin TEXT PRIMARY KEY,
-  ndc TEXT NOT NULL,
-  name TEXT NOT NULL,
-  pack_size INTEGER NOT NULL,
-  strength TEXT,
-  manufacturer_tenant_id TEXT
-);
+class DatabaseError(RuntimeError):
+    """Base error for PostgreSQL configuration or connectivity failures."""
 
-CREATE TABLE IF NOT EXISTS lots (
-  id TEXT PRIMARY KEY,
-  gtin TEXT NOT NULL,
-  lot_number TEXT NOT NULL,
-  expiry_date TEXT NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS serials (
-  sgtin TEXT PRIMARY KEY,
-  gtin TEXT NOT NULL,
-  lot_id TEXT,
-  commissioned INTEGER NOT NULL DEFAULT 1,
-  disposition TEXT NOT NULL DEFAULT 'active',
-  owner_tenant_id TEXT,
-  location_gln TEXT,
-  decommissioned INTEGER NOT NULL DEFAULT 0
-);
+class DatabaseConfigError(DatabaseError):
+    """Raised when DATABASE_URL is missing or malformed."""
 
-CREATE TABLE IF NOT EXISTS shipments (
-  id TEXT PRIMARY KEY,
-  source_tenant_id TEXT NOT NULL,
-  dest_tenant_id TEXT NOT NULL,
-  source_gln TEXT NOT NULL,
-  dest_gln TEXT NOT NULL,
-  gtin TEXT NOT NULL,
-  lot_number TEXT NOT NULL,
-  expiry_date TEXT NOT NULL,
-  expected_qty INTEGER NOT NULL,
-  po_number TEXT NOT NULL,
-  ship_date TEXT NOT NULL,
-  receive_date TEXT,
-  status TEXT NOT NULL DEFAULT 'in_transit',
-  route TEXT NOT NULL DEFAULT 'primary'
-);
 
-CREATE TABLE IF NOT EXISTS events (
-  id TEXT PRIMARY KEY,
-  type TEXT NOT NULL,
-  event_time TEXT NOT NULL,
-  record_time TEXT NOT NULL,
-  action TEXT,
-  biz_step TEXT,
-  disposition TEXT,
-  read_point_gln TEXT,
-  biz_location_gln TEXT,
-  submitting_tenant_id TEXT NOT NULL,
-  shipment_id TEXT,
-  raw TEXT NOT NULL
-);
+class DatabaseConnectionError(DatabaseError):
+    """Raised when PostgreSQL cannot be reached or a pool checkout fails."""
 
-CREATE TABLE IF NOT EXISTS event_epcs (
-  event_id TEXT NOT NULL,
-  sgtin TEXT NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS aggregations (
-  event_id TEXT NOT NULL,
-  parent_sscc TEXT NOT NULL,
-  child_epc TEXT NOT NULL,
-  action TEXT NOT NULL,
-  shipment_id TEXT NOT NULL,
-  stage TEXT NOT NULL
-);
+class PgRow(dict):
+    """Dict-like row that also supports positional indexing (``row[0]``)."""
 
-CREATE TABLE IF NOT EXISTS transaction_lines (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  shipment_id TEXT NOT NULL,
-  gtin TEXT NOT NULL,
-  lot_number TEXT NOT NULL,
-  expiry_date TEXT NOT NULL,
-  qty INTEGER NOT NULL
-);
+    def __init__(self, columns: Sequence[str], values: Sequence[Any]) -> None:
+        normalized = [_normalize_value(v) for v in values]
+        super().__init__(zip(columns, normalized))
+        self._values = tuple(normalized)
 
-CREATE TABLE IF NOT EXISTS faults (
-  id TEXT PRIMARY KEY,
-  shipment_id TEXT NOT NULL,
-  exception_type TEXT NOT NULL,
-  root_cause_code TEXT NOT NULL,
-  ambiguous INTEGER NOT NULL DEFAULT 0
-);
+    def __getitem__(self, key: str | int) -> Any:  # type: ignore[override]
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
 
-CREATE TABLE IF NOT EXISTS exceptions (
-  id TEXT PRIMARY KEY,
-  type TEXT NOT NULL,
-  severity TEXT NOT NULL,
-  suspect INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'open',
-  shipment_id TEXT NOT NULL,
-  subject TEXT NOT NULL,
-  detected_at TEXT NOT NULL,
-  summary TEXT NOT NULL,
-  detail TEXT NOT NULL,
-  evidence TEXT NOT NULL,
-  truth_code TEXT,
-  truth_ambiguous INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL,
-  UNIQUE (type, shipment_id, subject)
-);
 
-CREATE TABLE IF NOT EXISTS agent_runs (
-  id TEXT PRIMARY KEY,
-  exception_id TEXT NOT NULL,
-  model TEXT NOT NULL,
-  backend TEXT NOT NULL,
-  state TEXT NOT NULL,
-  started_at TEXT NOT NULL,
-  finished_at TEXT,
-  input_tokens INTEGER NOT NULL DEFAULT 0,
-  output_tokens INTEGER NOT NULL DEFAULT 0,
-  latency_ms INTEGER NOT NULL DEFAULT 0,
-  trace TEXT NOT NULL
-);
+def _normalize_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return value
 
-CREATE TABLE IF NOT EXISTS proposals (
-  id TEXT PRIMARY KEY,
-  exception_id TEXT NOT NULL,
-  run_id TEXT NOT NULL,
-  root_cause TEXT NOT NULL,
-  root_cause_code TEXT NOT NULL,
-  confidence REAL NOT NULL,
-  proposed_action TEXT NOT NULL,
-  evidence_event_ids TEXT NOT NULL,
-  draft_partner_message TEXT NOT NULL,
-  draft_corrective_event TEXT,
-  requires_approval INTEGER NOT NULL DEFAULT 1,
-  status TEXT NOT NULL DEFAULT 'pending',
-  guardrail TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  decided_at TEXT,
-  decided_by TEXT,
-  decision_note TEXT
-);
 
-CREATE TABLE IF NOT EXISTS audit_log (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  ts TEXT NOT NULL,
-  actor TEXT NOT NULL,
-  tenant_id TEXT,
-  action TEXT NOT NULL,
-  entity_type TEXT NOT NULL,
-  entity_id TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  prev_hash TEXT NOT NULL,
-  hash TEXT NOT NULL
-);
+def _translate_sql(sql: str) -> str:
+    """Convert ``?`` bind placeholders outside single-quoted literals to ``%s``."""
+    out: list[str] = []
+    in_single = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_single and i + 1 < n and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_single = not in_single
+        elif ch == "?" and not in_single:
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
 
-CREATE TABLE IF NOT EXISTS meta (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS agent_trace_events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL,
-  exception_id TEXT NOT NULL,
-  agent_name TEXT NOT NULL,
-  step_type TEXT NOT NULL,
-  input_summary TEXT NOT NULL DEFAULT '',
-  output_summary TEXT NOT NULL DEFAULT '',
-  payload TEXT NOT NULL DEFAULT '{}',
-  tool_name TEXT,
-  tool_input_json TEXT,
-  tool_output_summary TEXT,
-  model TEXT,
-  input_tokens INTEGER NOT NULL DEFAULT 0,
-  output_tokens INTEGER NOT NULL DEFAULT 0,
-  latency_ms INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'ok',
-  created_at TEXT NOT NULL
-);
+class PgCursor:
+    """Cursor wrapper returning ``PgRow`` instances."""
 
-CREATE TABLE IF NOT EXISTS llm_cache (
-  cache_key TEXT PRIMARY KEY,
-  model TEXT NOT NULL,
-  response TEXT NOT NULL,
-  meta TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL
-);
+    def __init__(self, raw_cursor: psycopg.Cursor[Any]) -> None:
+        self._cur = raw_cursor
+        self._columns = [desc.name for desc in (raw_cursor.description or ())]
 
-CREATE INDEX IF NOT EXISTS idx_event_epcs_sgtin ON event_epcs(sgtin);
-CREATE INDEX IF NOT EXISTS idx_events_shipment ON events(shipment_id);
-CREATE INDEX IF NOT EXISTS idx_events_loc ON events(biz_location_gln, event_time);
-CREATE INDEX IF NOT EXISTS idx_agg_shipment ON aggregations(shipment_id);
-CREATE INDEX IF NOT EXISTS idx_exceptions_status ON exceptions(status, detected_at);
-CREATE INDEX IF NOT EXISTS idx_exceptions_shipment ON exceptions(shipment_id);
-CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity_id);
-CREATE INDEX IF NOT EXISTS idx_agent_runs_exc ON agent_runs(exception_id);
-CREATE INDEX IF NOT EXISTS idx_trace_run ON agent_trace_events(run_id);
-CREATE INDEX IF NOT EXISTS idx_trace_exception ON agent_trace_events(exception_id, id);
-"""
+    @property
+    def rowcount(self) -> int:
+        return self._cur.rowcount
+
+    def fetchone(self) -> PgRow | None:
+        row = self._cur.fetchone()
+        if row is None:
+            return None
+        return PgRow(self._columns, row)
+
+    def fetchall(self) -> list[PgRow]:
+        return [PgRow(self._columns, row) for row in self._cur.fetchall()]
+
+    def __iter__(self) -> Iterator[PgRow]:
+        for row in self._cur:
+            yield PgRow(self._columns, row)
+
+
+class PgConnection:
+    """Connection wrapper providing ``conn.execute(sql, params)`` semantics."""
+
+    def __init__(self, raw_conn: psycopg.Connection[Any], *, on_close: Any = None) -> None:
+        self._conn = raw_conn
+        self._on_close = on_close
+
+    def execute(self, sql: str, params: Sequence[Any] | None = None) -> PgCursor:
+        pg_sql = _translate_sql(sql)
+        cur = self._conn.cursor(row_factory=tuple_row)
+        cur.execute(pg_sql, tuple(params) if params is not None else None)
+        return PgCursor(cur)
+
+    def executemany(self, sql: str, seq_of_params: Sequence[Sequence[Any]]) -> None:
+        pg_sql = _translate_sql(sql)
+        with self._conn.cursor() as cur:
+            cur.executemany(pg_sql, seq_of_params)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        if self._on_close is not None:
+            cb, self._on_close = self._on_close, None
+            cb()
+        else:
+            self._conn.close()
+
+    def __enter__(self) -> PgConnection:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        try:
+            if exc_type is not None:
+                self.rollback()
+        finally:
+            self.close()
+
+
+def _validated_database_url() -> str:
+    url = config.database_url()
+    if not url:
+        raise DatabaseConfigError(
+            "DATABASE_URL is not configured. Set DATABASE_URL=postgresql://user:password@host:5432/dbname"
+        )
+    parsed = urlparse(url)
+    if parsed.scheme not in ("postgresql", "postgres") or not parsed.hostname or not parsed.path.strip("/"):
+        raise DatabaseConfigError(
+            "DATABASE_URL must be a valid PostgreSQL URL (postgresql://user:password@host:5432/dbname)"
+        )
+    return url
+
+
+def _get_pool() -> ConnectionPool:
+    global _pool, _pool_url
+    url = _validated_database_url()
+    with _pool_lock:
+        if _pool is not None and _pool_url == url:
+            return _pool
+        if _pool is not None:
+            _pool.close()
+            _pool = None
+        try:
+            pool = ConnectionPool(
+                conninfo=url,
+                min_size=config.db_pool_min(),
+                max_size=config.db_pool_max(),
+                timeout=15.0,
+                open=True,
+                kwargs={"autocommit": False},
+            )
+            pool.wait(timeout=15.0)
+        except psycopg.Error as exc:
+            raise DatabaseConnectionError(f"Unable to connect to PostgreSQL: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise DatabaseConnectionError(f"Unable to initialize PostgreSQL pool: {exc}") from exc
+        _pool = pool
+        _pool_url = url
+        return _pool
+
+
+def close_pool() -> None:
+    """Close the active connection pool (used on shutdown or test reconfiguration)."""
+    global _pool, _pool_url
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
+            _pool_url = None
+
+
+atexit.register(close_pool)
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+def connect() -> PgConnection:
+    """Check out a pooled PostgreSQL connection. Caller must close it."""
+    pool = _get_pool()
+    try:
+        ctx = pool.connection(timeout=15.0)
+        raw_conn = ctx.__enter__()
+    except DatabaseError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise DatabaseConnectionError(f"PostgreSQL connection checkout failed: {exc}") from exc
+
+    def _release() -> None:
+        ctx.__exit__(None, None, None)
+
+    return PgConnection(raw_conn, on_close=_release)
 
 
 @contextmanager
-def db() -> Iterator[sqlite3.Connection]:
-    conn = connect()
+def db() -> Iterator[PgConnection]:
+    """Transaction-scoped pooled PostgreSQL connection."""
+    pool = _get_pool()
     try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
+        with pool.connection(timeout=15.0) as raw_conn:
+            conn = PgConnection(raw_conn)
+            try:
+                yield conn
+                raw_conn.commit()
+            except Exception:
+                raw_conn.rollback()
+                raise
+    except DatabaseError:
         raise
-    finally:
-        conn.close()
+    except psycopg.Error as exc:
+        raise DatabaseConnectionError(f"PostgreSQL operation failed: {exc}") from exc
+
+
+def set_tenant_context(conn: PgConnection, tenant_id: str | None) -> None:
+    """Set transaction-local PostgreSQL RLS tenant context."""
+    conn.execute("SELECT set_config('app.current_tenant_id', ?, true)", (tenant_id or "",))
 
 
 def init_db() -> None:
+    """Run Alembic migrations to head. Fails loudly if migration fails."""
+    from alembic import command
+    from alembic.config import Config
+
+    _validated_database_url()
     with _init_lock:
-        with db() as conn:
-            conn.executescript(SCHEMA)
-            _migrate(conn)
-            conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema', '2')")
+        alembic_cfg = Config(str(_BACKEND_DIR / "alembic.ini"))
+        alembic_cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
+        command.upgrade(alembic_cfg, "head")
 
 
-def _migrate(conn: sqlite3.Connection) -> None:
-    """Additive migrations so an existing demo database keeps working."""
-    existing = {row[1] for row in conn.execute("PRAGMA table_info(proposals)")}
-    for column, ddl in (
-        ("confidence_breakdown", "TEXT"),
-        ("critic", "TEXT"),
-        ("agent_meta", "TEXT"),
-    ):
-        if column not in existing:
-            conn.execute(f"ALTER TABLE proposals ADD COLUMN {column} {ddl}")
-
-
-def reset_db(conn: sqlite3.Connection | None = None) -> None:
+def reset_db(conn: PgConnection | None = None) -> None:
     if conn is not None:
         _truncate(conn)
         return
-    with db() as conn:
-        _truncate(conn)
+    with db() as pooled:
+        _truncate(pooled)
 
 
-def _truncate(conn: sqlite3.Connection) -> None:
-    if True:
-        tables = [
-            "audit_log", "agent_trace_events", "llm_cache", "proposals", "agent_runs",
-            "exceptions", "faults",
-            "transaction_lines", "aggregations", "event_epcs", "events",
-            "shipments", "serials", "lots", "products", "tenants", "meta",
-        ]
-        for table in tables:
-            conn.execute(f"DELETE FROM {table}")
-        conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('audit_log','transaction_lines')")
+def _truncate(conn: PgConnection) -> None:
+    conn.execute(
+        "TRUNCATE TABLE "
+        "audit_log, agent_trace_events, llm_cache, proposals, agent_runs, "
+        "exceptions, faults, transaction_lines, aggregations, event_epcs, events, "
+        "shipments, serials, lots, products, tenants, meta "
+        "RESTART IDENTITY CASCADE"
+    )
 
 
-def rows(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+def rows(conn: PgConnection, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
     return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
 
-def one(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> dict[str, Any] | None:
+def one(conn: PgConnection, sql: str, params: Sequence[Any] = ()) -> dict[str, Any] | None:
     row = conn.execute(sql, params).fetchone()
     return dict(row) if row else None
 
 
 def record_trace(
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     *,
     run_id: str,
     exception_id: str,
@@ -350,7 +337,7 @@ def record_trace(
 
 
 def append_audit(
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     *,
     actor: str,
     action: str,
@@ -375,11 +362,15 @@ def append_audit(
     return {"ts": ts, "hash": digest, "prev_hash": prev_hash}
 
 
-def verify_audit_chain(conn: sqlite3.Connection) -> dict[str, Any]:
+def verify_audit_chain(conn: PgConnection) -> dict[str, Any]:
     prev = "GENESIS"
     count = 0
     for row in conn.execute("SELECT * FROM audit_log ORDER BY seq ASC"):
-        body = row["payload"]
+        raw_payload = row["payload"]
+        if isinstance(raw_payload, (dict, list)):
+            body = json.dumps(raw_payload, sort_keys=True, separators=(",", ":"))
+        else:
+            body = raw_payload
         expected = sha256(
             f"{prev}|{row['ts']}|{row['actor']}|{row['action']}|{row['entity_type']}|{row['entity_id']}|{body}".encode()
         ).hexdigest()

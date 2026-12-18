@@ -8,8 +8,9 @@ not here, so this module stays a pure read model.
 from __future__ import annotations
 
 import json
-import sqlite3
 from typing import Any
+
+from .db import PgConnection
 
 STEP_ORDER = [
     "commissioning",
@@ -27,7 +28,7 @@ def _step_of(event: dict[str, Any]) -> str:
     return biz_step
 
 
-def custody_chain(conn: sqlite3.Connection, sgtin: str) -> list[dict[str, Any]]:
+def custody_chain(conn: PgConnection, sgtin: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT v.* FROM events v JOIN event_epcs e ON e.event_id = v.id"
         " WHERE e.sgtin = ? ORDER BY v.event_time ASC, v.id ASC",
@@ -54,7 +55,7 @@ def custody_chain(conn: sqlite3.Connection, sgtin: str) -> list[dict[str, Any]]:
     return chain
 
 
-def container_tree(conn: sqlite3.Connection, shipment_id: str) -> list[dict[str, Any]]:
+def container_tree(conn: PgConnection, shipment_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT parent_sscc, child_epc, stage FROM aggregations WHERE shipment_id = ?"
         " ORDER BY parent_sscc, child_epc",
@@ -70,5 +71,5 @@ def container_tree(conn: sqlite3.Connection, shipment_id: str) -> list[dict[str,
     return list(cases.values())
 
 
-def serial_events(conn: sqlite3.Connection, sgtin: str) -> list[dict[str, Any]]:
+def serial_events(conn: PgConnection, sgtin: str) -> list[dict[str, Any]]:
     return custody_chain(conn, sgtin)

@@ -12,7 +12,6 @@ the last step, and nothing downstream of it mutates partner or product data.
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
@@ -78,7 +77,7 @@ class AgentError(RuntimeError):
     pass
 
 
-def _tenant_context(conn: sqlite3.Connection, tenant_id: str, role: str) -> TenantContext:
+def _tenant_context(conn: PgConnection, tenant_id: str, role: str) -> TenantContext:
     row = one(conn, "SELECT * FROM tenants WHERE id = ?", (tenant_id,))
     if not row:
         raise AgentError(f"unknown tenant {tenant_id}")
@@ -527,7 +526,7 @@ def resolve(
 
 
 def run_pipeline(
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     exception_id: str,
     ctx: TenantContext,
     llm: LLMClient | None = None,
@@ -823,7 +822,7 @@ def _draft_correction(
 # --------------------------------------------------------------------------- human decisions
 
 
-def _proposal_or_error(conn: sqlite3.Connection, proposal_id: str, ctx: TenantContext) -> dict[str, Any]:
+def _proposal_or_error(conn: PgConnection, proposal_id: str, ctx: TenantContext) -> dict[str, Any]:
     proposal = one(conn, "SELECT * FROM proposals WHERE id = ?", (proposal_id,))
     if not proposal:
         raise AgentError("proposal not found")
@@ -838,7 +837,7 @@ def _proposal_or_error(conn: sqlite3.Connection, proposal_id: str, ctx: TenantCo
 
 
 def approve_proposal(
-    conn: sqlite3.Connection, proposal_id: str, ctx: TenantContext, note: str = ""
+    conn: PgConnection, proposal_id: str, ctx: TenantContext, note: str = ""
 ) -> dict[str, Any]:
     proposal = _proposal_or_error(conn, proposal_id, ctx)
     if proposal["status"] not in ("pending", "edited"):
@@ -874,7 +873,7 @@ def approve_proposal(
 
 
 def edit_proposal(
-    conn: sqlite3.Connection,
+    conn: PgConnection,
     proposal_id: str,
     ctx: TenantContext,
     *,
@@ -923,7 +922,7 @@ def edit_proposal(
 
 
 def reject_proposal(
-    conn: sqlite3.Connection, proposal_id: str, ctx: TenantContext, reason: str
+    conn: PgConnection, proposal_id: str, ctx: TenantContext, reason: str
 ) -> dict[str, Any]:
     if not reason.strip():
         raise AgentError("a rejection reason is required")

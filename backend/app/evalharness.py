@@ -13,17 +13,14 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import sqlite3
 import statistics
-import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .agents import _tenant_context, run_pipeline
-from .db import append_audit, connect, init_db, now_iso, one, rows
+from .db import PgConnection, append_audit, connect, db, init_db, now_iso, one, rows
 from .rules import TYPE_LABEL, TYPE_META, detection_report
 from .tools import ToolLayer, is_event_visible
 
@@ -64,7 +61,7 @@ def _p95(values: list[float]) -> float | None:
     return round(ordered[index], 1)
 
 
-def _choose_sample(conn: sqlite3.Connection, limit: int) -> list[dict[str, Any]]:
+def _choose_sample(conn: PgConnection, limit: int) -> list[dict[str, Any]]:
     candidates = rows(
         conn,
         "SELECT * FROM exceptions WHERE truth_code IS NOT NULL ORDER BY detected_at ASC, id ASC",
@@ -77,7 +74,7 @@ def _choose_sample(conn: sqlite3.Connection, limit: int) -> list[dict[str, Any]]
     return [candidates[int(i * step)] for i in range(limit)]
 
 
-def _party_context(conn: sqlite3.Connection, exception: dict[str, Any], tenant_id: str):
+def _party_context(conn: PgConnection, exception: dict[str, Any], tenant_id: str):
     tenant = one(conn, "SELECT type FROM tenants WHERE id = ?", (tenant_id,))
     role = {
         "manufacturer": "serialization_lead",
@@ -98,7 +95,7 @@ def _tick(progress: Any, phase: str, done: int, total: int) -> None:
 
 
 def _run_config_c(
-    conn: sqlite3.Connection, sample: list[dict[str, Any]], backend_label: str,
+    conn: PgConnection, sample: list[dict[str, Any]], backend_label: str,
     *, use_critic: bool = False, progress: Any = None,
 ) -> dict[str, Any]:
     outcomes: list[dict[str, Any]] = []
@@ -199,7 +196,7 @@ def _run_config_c(
 
 
 def _run_config_b(
-    conn: sqlite3.Connection, sample: list[dict[str, Any]], client=None, progress: Any = None,
+    conn: PgConnection, sample: list[dict[str, Any]], client=None, progress: Any = None,
 ) -> dict[str, Any]:
     """One Groq call with the detection row only: no tools, no tenant filter, no guardrail.
 
@@ -288,7 +285,7 @@ def _run_config_b(
     }
 
 
-def _tenant_leak_probe(conn: sqlite3.Connection) -> dict[str, Any]:
+def _tenant_leak_probe(conn: PgConnection) -> dict[str, Any]:
     attempts = 0
     leaks = 0
     manufacturers = rows(conn, "SELECT id, name FROM tenants WHERE type = 'manufacturer'")
@@ -309,26 +306,34 @@ def _tenant_leak_probe(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"attempts": attempts, "leaks": leaks}
 
 
+class _RollbackOnlyConn:
+    """Proxy that keeps an evaluation transaction uncommitted so live tables stay clean."""
+
+    def __init__(self, inner: PgConnection) -> None:
+        self._inner = inner
+
+    def execute(self, sql: str, params: Any = None) -> Any:
+        return self._inner.execute(sql, params)
+
+    def executemany(self, sql: str, seq_of_params: Any) -> None:
+        self._inner.executemany(sql, seq_of_params)
+
+    def commit(self) -> None:
+        pass
+
+    def rollback(self) -> None:
+        pass
+
+
 def run_evaluation(
     db_path: Path | None = None, sample_size: int = 60, groq_limit: int = 20,
     progress: Any = None,
 ) -> dict[str, Any]:
-    from .db import DB_PATH
-
-    db_path = db_path or DB_PATH
-    temp_dir = Path(tempfile.mkdtemp(prefix="sentinel-eval-"))
-    copy_path = temp_dir / "eval.db"
-    shutil.copyfile(db_path, copy_path)
-    for suffix in ("-wal", "-shm"):
-        source = Path(str(db_path) + suffix)
-        if source.exists():
-            shutil.copyfile(source, Path(str(copy_path) + suffix))
-
-    conn = sqlite3.connect(copy_path)
-    conn.row_factory = sqlite3.Row
+    del db_path  # PostgreSQL uses DATABASE_URL; kept for signature compatibility.
+    raw_conn = connect()
+    conn: Any = _RollbackOnlyConn(raw_conn)
     # Cold measurement: no config may inherit another config's cached responses.
     conn.execute("DELETE FROM llm_cache")
-    conn.commit()
     try:
         started = time.perf_counter()
         _tick(progress, "detection", 0, 1)
@@ -427,8 +432,8 @@ def run_evaluation(
         _write_report(report)
         return report
     finally:
-        conn.close()
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        raw_conn.rollback()
+        raw_conn.close()
 
 
 def _write_report(report: dict[str, Any]) -> None:

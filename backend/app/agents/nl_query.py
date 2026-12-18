@@ -107,8 +107,8 @@ def search(conn, tenant_id: str, parsed: dict[str, Any]) -> dict[str, Any]:
         )
         params.extend([partner_name, partner_name])
     days = int(filters.get("date_range_days") or 30)
-    clauses.append("e.detected_at >= datetime('now', ?)")
-    params.append(f"-{max(1, min(365, days))} days")
+    clauses.append("e.detected_at >= NOW() - (?::int * INTERVAL '1 day')")
+    params.append(max(1, min(365, days)))
     status = filters.get("status") or "any"
     if status != "any":
         clauses.append("e.status = ?")
