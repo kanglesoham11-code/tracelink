@@ -57,21 +57,10 @@ SEED_SHIPMENTS = int(os.environ.get("SENTINEL_SEED_SHIPMENTS", "900"))
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
 
-def _bootstrap() -> None:
-    init_db()
+def _bootstrap_pipelines(exception_rows: list[tuple[str, str]]) -> None:
+    """Populate initial deterministic proposals in the background after startup."""
     with db() as conn:
-        count = conn.execute("SELECT COUNT(*) FROM shipments").fetchone()[0]
-        if count:
-            return
-        seed_simulator(conn, shipments=SEED_SHIPMENTS, seed_value=42)
-        detect_all(conn)
-        exceptions = conn.execute(
-            "SELECT e.id, s.dest_tenant_id FROM exceptions e JOIN shipments s ON s.id = e.shipment_id"
-            " ORDER BY e.detected_at ASC"
-        ).fetchall()
-        # Bootstrap always uses the deterministic path: seeding 900 shipments must never
-        # spend Groq quota, and the demo starts instantly on a cold cache.
-        for exception_id, dest_tenant in exceptions:
+        for exception_id, dest_tenant in exception_rows:
             ctx = _tenant_context(conn, dest_tenant, "compliance_analyst")
             try:
                 run_pipeline(
@@ -80,6 +69,34 @@ def _bootstrap() -> None:
                 )
             except Exception as exc:  # noqa: BLE001 - bootstrap must not fail on one bad case
                 print(f"[bootstrap] pipeline failed for {exception_id}: {exc}")
+
+
+def _bootstrap() -> None:
+    init_db()
+    exception_rows: list[tuple[str, str]] = []
+    with db() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM shipments").fetchone()[0]
+        if count:
+            return
+        seed_simulator(conn, shipments=SEED_SHIPMENTS, seed_value=42)
+        detect_all(conn)
+        exception_rows = [
+            (row[0], row[1])
+            for row in conn.execute(
+                "SELECT e.id, s.dest_tenant_id FROM exceptions e JOIN shipments s ON s.id = e.shipment_id"
+                " ORDER BY e.detected_at ASC"
+            ).fetchall()
+        ]
+    # Bootstrap always uses the deterministic path: seeding 900 shipments must never
+    # spend Groq quota, and running initial pipelines in a background thread lets the
+    # HTTP server bind $PORT and answer healthchecks immediately.
+    if exception_rows:
+        threading.Thread(
+            target=_bootstrap_pipelines,
+            args=(exception_rows,),
+            daemon=True,
+            name="sentinel-bootstrap-pipelines",
+        ).start()
 
 
 @asynccontextmanager
@@ -98,12 +115,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_extra_origins = [
+    origin.strip()
+    for origin in os.environ.get("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173", "http://127.0.0.1:5173",
         "http://localhost:4173", "http://127.0.0.1:4173",
+        *_extra_origins,
     ],
+    allow_origin_regex=r"https://.*\.(onrender\.com|vercel\.app|netlify\.app)",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

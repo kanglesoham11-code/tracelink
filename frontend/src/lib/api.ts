@@ -37,12 +37,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     window.dispatchEvent(new CustomEvent("sentinel:unauthorized"));
   }
   if (!response.ok) {
-    let detail = response.statusText;
+    let detail = response.statusText || `HTTP ${response.status}`;
     try {
       const body = await response.json();
-      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      const parsed = typeof body?.detail === "string" ? body.detail : body?.detail ? JSON.stringify(body.detail) : "";
+      if (parsed) detail = parsed;
     } catch {
-      /* keep status text */
+      /* keep status text or HTTP status fallback */
     }
     throw new ApiError(detail, response.status);
   }

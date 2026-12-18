@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { ArrowRight, Fingerprint, Lock, Network, ShieldCheck } from "lucide-react";
 import { useSession } from "../state/session";
@@ -16,10 +16,16 @@ function BrandMark({ size = 30 }: { size?: number }) {
 }
 
 export function Login() {
-  const { me, tenants, login, loading } = useSession();
+  const { me, tenants, login, loading, refreshTenants } = useSession();
   const [selected, setSelected] = useState("tn-meridian");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (tenants.length > 0 && !tenants.some((t) => t.id === selected)) {
+      setSelected(tenants[0].id);
+    }
+  }, [tenants, selected]);
 
   const groups = useMemo(
     () => [
@@ -120,8 +126,8 @@ export function Login() {
         </div>
       </div>
 
-      <div className="flex w-full flex-col justify-center px-6 py-10 lg:w-[480px] lg:shrink-0 lg:px-10">
-        <div className="mx-auto w-full max-w-[380px]">
+      <div className="flex w-full flex-col overflow-y-auto px-6 py-10 lg:w-[480px] lg:shrink-0 lg:px-10">
+        <div className="mx-auto my-auto w-full max-w-[380px]">
           <div className="mb-6 flex items-center gap-3 lg:hidden">
             <BrandMark size={26} />
             <span className="text-[14px] font-semibold text-mist-50">Sentinel</span>
@@ -175,9 +181,22 @@ export function Login() {
             })}
           </div>
 
+          {tenants.length === 0 && (
+            <div className="mt-6 rounded-md border border-white/10 bg-white/[0.02] p-3 text-[11.5px] text-mist-400">
+              Unable to load trading partners from the backend. The server may still be starting up.
+              <button
+                type="button"
+                className="ml-2 text-signal underline underline-offset-2"
+                onClick={() => void refreshTenants()}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {error && <div className="mt-4 text-[11px] text-crimson">{error}</div>}
 
-          <button className="btn btn-primary mt-7 h-10 w-full" onClick={submit} disabled={busy}>
+          <button className="btn btn-primary mt-7 h-10 w-full" onClick={submit} disabled={busy || tenants.length === 0}>
             {busy ? <Spinner /> : null}
             Enter console
             {!busy && <ArrowRight size={14} />}
