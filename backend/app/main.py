@@ -971,7 +971,9 @@ def _run_eval_job(sample: int, groq_limit: int) -> None:
         report = run_evaluation(sample_size=sample, groq_limit=groq_limit, progress=progress)
         with db() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES ('eval_report', ?)", (json.dumps(report),)
+                "INSERT INTO meta (key, value) VALUES ('eval_report', ?)"
+                " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                (json.dumps(report),),
             )
             append_audit(
                 conn,
