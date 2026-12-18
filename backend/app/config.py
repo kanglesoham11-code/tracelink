@@ -53,6 +53,12 @@ def database_url() -> str:
     explicit ``sslmode`` parameter is provided.
     """
     raw = (os.environ.get("DATABASE_URL") or "").strip()
+    # Guard against accidentally double-pasted URLs in hosting dashboards
+    for marker in ("postgresql://", "postgres://"):
+        dup_idx = raw.find(marker, 14)
+        if dup_idx != -1:
+            raw = raw[:dup_idx].strip()
+            break
     if raw.startswith("postgres://"):
         raw = "postgresql://" + raw[len("postgres://"):]
     if raw:
