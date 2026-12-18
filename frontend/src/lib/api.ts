@@ -1,5 +1,10 @@
 const TOKEN_KEY = "sentinel.token";
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
+const DEFAULT_API_BASE_URL = import.meta.env.PROD
+  ? "https://sentinel-api-qn8x.onrender.com"
+  : "";
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? DEFAULT_API_BASE_URL)
+  .trim()
+  .replace(/\/+$/, "");
 
 function buildApiUrl(path: string): string {
   const cleanPath = path.replace(/^\/+/, "");
