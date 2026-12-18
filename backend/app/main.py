@@ -1080,7 +1080,9 @@ def inject(body: InjectRequest | None = None, ctx: TenantContext = Depends(curre
         fault = body.fault or _weighted_type_safe(sim)
         sim.generate_shipment(0, forced_fault=fault, forced_ambiguous=body.ambiguous)
         conn.commit()
-        created = detect_all(conn, load_bundles(conn))
+        new_shipment_row = one(conn, "SELECT value FROM meta WHERE key = 'last_shipment'")
+        new_shipment_id = new_shipment_row["value"] if new_shipment_row else None
+        created = detect_all(conn, load_bundles(conn, shipment_id=new_shipment_id))
         conn.commit()
         shipment_id = created[0]["shipment_id"] if created else None
     results = []

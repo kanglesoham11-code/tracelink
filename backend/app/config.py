@@ -112,7 +112,7 @@ def demo_mode() -> bool:
 # Conservative free-tier plan. Enforced in code, not in documentation.
 GROQ_RPM = 30
 GROQ_RPD = 1000
-GROQ_TPM = 8000
+GROQ_TPM = int(os.environ.get("SENTINEL_GROQ_TPM", "30000"))
 GROQ_TPD = 200_000
 RPM_HEADROOM = 2          # stay under 30 requests / minute
 DAILY_HEADROOM = 50       # stop at 950 requests / day

@@ -80,7 +80,7 @@ class ShipmentBundle:
         return ordered[:24]
 
 
-def load_bundles(conn: PgConnection) -> dict[str, ShipmentBundle]:
+def load_bundles(conn: PgConnection, shipment_id: str | None = None) -> dict[str, ShipmentBundle]:
     serials = {
         row["sgtin"]: row
         for row in rows(
@@ -88,15 +88,26 @@ def load_bundles(conn: PgConnection) -> dict[str, ShipmentBundle]:
             "SELECT DISTINCT s.* FROM serials s JOIN event_epcs e ON e.sgtin = s.sgtin",
         )
     }
+    if shipment_id:
+        shipment_rows = rows(conn, "SELECT * FROM shipments WHERE id = ?", (shipment_id,))
+        event_rows = rows(conn, "SELECT * FROM events WHERE shipment_id = ? ORDER BY event_time ASC", (shipment_id,))
+        agg_rows = rows(conn, "SELECT * FROM aggregations WHERE shipment_id = ?", (shipment_id,))
+        line_rows = rows(conn, "SELECT * FROM transaction_lines WHERE shipment_id = ?", (shipment_id,))
+    else:
+        shipment_rows = rows(conn, "SELECT * FROM shipments")
+        event_rows = rows(conn, "SELECT * FROM events ORDER BY event_time ASC")
+        agg_rows = rows(conn, "SELECT * FROM aggregations")
+        line_rows = rows(conn, "SELECT * FROM transaction_lines")
+
     bundles = {
         shipment["id"]: ShipmentBundle(shipment, serials)
-        for shipment in rows(conn, "SELECT * FROM shipments")
+        for shipment in shipment_rows
     }
-    for event in rows(conn, "SELECT * FROM events ORDER BY event_time ASC"):
+    for event in event_rows:
         bundle = bundles.get(event["shipment_id"])
-        if bundle is not None:   
+        if bundle is not None:
             bundle.events.append(event)
-    for agg in rows(conn, "SELECT * FROM aggregations"):
+    for agg in agg_rows:
         bundle = bundles.get(agg["shipment_id"])
         if bundle is None:
             continue
@@ -105,7 +116,7 @@ def load_bundles(conn: PgConnection) -> dict[str, ShipmentBundle]:
             bundle.packing_children[agg["parent_sscc"]].add(agg["child_epc"])
         else:
             bundle.receiving_children[agg["parent_sscc"]].add(agg["child_epc"])
-    for line in rows(conn, "SELECT * FROM transaction_lines"):
+    for line in line_rows:
         bundle = bundles.get(line["shipment_id"])
         if bundle is not None:
             bundle.txn = line

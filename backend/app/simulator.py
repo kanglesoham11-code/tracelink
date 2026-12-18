@@ -589,7 +589,9 @@ class Simulator:
 
         # keep lots referenced so the CID can render master data
         self.conn.execute(
-            "INSERT INTO meta (key, value) VALUES ('last_shipment', ?) ON CONFLICT DO NOTHING", (shipment_id,)
+            "INSERT INTO meta (key, value) VALUES ('last_shipment', ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            (shipment_id,),
         )
         return faults
 
