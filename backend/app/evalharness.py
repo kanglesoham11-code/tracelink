@@ -291,7 +291,7 @@ def _tenant_leak_probe(conn: PgConnection) -> dict[str, Any]:
     manufacturers = rows(conn, "SELECT id, name FROM tenants WHERE type = 'manufacturer'")
     for probe_tenant in manufacturers[:2]:
         foreign = conn.execute(
-            "SELECT e.id FROM exceptions e JOIN shipments s ON s.id = e.shipment_id"
+            "SELECT e.id, e.shipment_id FROM exceptions e JOIN shipments s ON s.id = e.shipment_id"
             " WHERE s.source_tenant_id != ? AND s.dest_tenant_id != ? LIMIT 25",
             (probe_tenant["id"], probe_tenant["id"]),
         ).fetchall()
@@ -301,7 +301,7 @@ def _tenant_leak_probe(conn: PgConnection) -> dict[str, Any]:
             tools = ToolLayer(conn, ctx)
             if tools.get_exception(row[0]) is not None:
                 leaks += 1
-            if tools.get_shipment(one(conn, "SELECT shipment_id FROM exceptions WHERE id = ?", (row[0],))["shipment_id"]):
+            if tools.get_shipment(row[1]):
                 leaks += 1
     return {"attempts": attempts, "leaks": leaks}
 
@@ -349,15 +349,12 @@ def run_evaluation(
         from .agents.llm_client import LLMClient as EvalLLMClient
 
         eval_client = EvalLLMClient(conn=conn)
-        # Each configuration pays for its own calls; no config inherits another's cache.
+        # Clear cache once before B so all configs start cold without duplicating
+        # identical Triage/Investigator/Planner Groq calls between C and D.
         conn.execute("DELETE FROM llm_cache")
         conn.commit()
         config_b = _run_config_b(conn, ai_sample, eval_client, progress=progress)
-        conn.execute("DELETE FROM llm_cache")
-        conn.commit()
         config_c = _run_config_c(conn, ai_sample, backend_label, use_critic=False, progress=progress)
-        conn.execute("DELETE FROM llm_cache")
-        conn.commit()
         config_d = _run_config_c(conn, ai_sample, backend_label, use_critic=True, progress=progress)
         _tick(progress, "leak-probe", 0, 1)
         leak = _tenant_leak_probe(conn)

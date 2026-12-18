@@ -1039,9 +1039,9 @@ def ingest_epcis(body: IngestRequest, ctx: TenantContext = Depends(current_tenan
             if isinstance(extra.get("sentinel:shipmentId"), str):
                 shipment_hint = extra["sentinel:shipmentId"]
             conn.execute(
-                "INSERT OR IGNORE INTO events (id, type, event_time, record_time, action, biz_step,"
+                "INSERT INTO events (id, type, event_time, record_time, action, biz_step,"
                 " disposition, read_point_gln, biz_location_gln, submitting_tenant_id, shipment_id, raw)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                 (
                     event_id, event.type, event.eventTime, event.recordTime or event.eventTime,
                     event.action, (event.bizStep or "").split(":")[-1] or None,
