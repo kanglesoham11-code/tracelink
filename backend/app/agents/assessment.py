@@ -88,8 +88,9 @@ def _hours_since(value: str | None) -> float | None:
 def _serial_shipments(conn: PgConnection, sgtin: str) -> list[str]:
     """Verified shipment relationships for one serial. A similar id is not enough."""
     rows = conn.execute(
-        "SELECT DISTINCT v.shipment_id FROM events v JOIN event_epcs e ON e.event_id = v.id"
-        " WHERE e.sgtin = ? AND v.shipment_id IS NOT NULL ORDER BY v.event_time",
+        "SELECT v.shipment_id FROM events v JOIN event_epcs e ON e.event_id = v.id"
+        " WHERE e.sgtin = ? AND v.shipment_id IS NOT NULL"
+        " GROUP BY v.shipment_id ORDER BY MIN(v.event_time)",
         (sgtin,),
     ).fetchall()
     return [row[0] for row in rows if row[0]]
