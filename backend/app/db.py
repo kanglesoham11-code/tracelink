@@ -190,7 +190,7 @@ def _get_pool() -> ConnectionPool:
                 max_size=config.db_pool_max(),
                 timeout=15.0,
                 open=True,
-                kwargs={"autocommit": False},
+                kwargs={"autocommit": False, "connect_timeout": 10},
             )
             pool.wait(timeout=15.0)
         except psycopg.Error as exc:
@@ -261,14 +261,24 @@ def set_tenant_context(conn: PgConnection, tenant_id: str | None) -> None:
 
 
 def init_db() -> None:
-    """Run Alembic migrations to head. Fails loudly if migration fails."""
+    """Ensure Alembic migrations are at head. Fails loudly if migration fails."""
     from alembic import command
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
 
     _validated_database_url()
     with _init_lock:
         alembic_cfg = Config(str(_BACKEND_DIR / "alembic.ini"))
         alembic_cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
+        head_rev = ScriptDirectory.from_config(alembic_cfg).get_current_head()
+        try:
+            with db() as conn:
+                row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+                if row and row[0] == head_rev:
+                    return
+        except DatabaseConnectionError:
+            # alembic_version table may not exist yet; proceed to upgrade.
+            pass
         command.upgrade(alembic_cfg, "head")
 
 

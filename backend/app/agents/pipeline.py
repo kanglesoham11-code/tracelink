@@ -147,6 +147,15 @@ def run_pipeline(
     overrides: list[str] = []
     usage = {"input_tokens": 0, "output_tokens": 0, "requests": 0, "cached": 0}
     run_started = now_iso()
+    conn.execute(
+        "INSERT INTO agent_runs (id, exception_id, model, backend, state, started_at, trace)"
+        " VALUES (?,?,?,?,?,?,?)",
+        (
+            run_id, exception_id,
+            (client.models()["reasoning"] if client.available else "deterministic-engine"),
+            client.label, "running", run_started, "{}",
+        ),
+    )
 
     def trace(
         agent: str,
@@ -470,18 +479,18 @@ def run_pipeline(
     )
     latency_ms = int((time.perf_counter() - started) * 1000)
     conn.execute(
-        "INSERT INTO agent_runs (id, exception_id, model, backend, state, started_at, finished_at,"
-        " input_tokens, output_tokens, latency_ms, trace) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "UPDATE agent_runs SET model = ?, backend = ?, state = ?, finished_at = ?,"
+        " input_tokens = ?, output_tokens = ?, latency_ms = ?, trace = ? WHERE id = ?",
         (
-            run_id, exception_id,
             (client.models()["reasoning"] if client.available else "deterministic-engine"),
             client.label, "awaiting_approval" if status == "pending" else status,
-            run_started, now_iso(), usage["input_tokens"], usage["output_tokens"], latency_ms,
+            now_iso(), usage["input_tokens"], usage["output_tokens"], latency_ms,
             json.dumps({
                 "steps": steps, "tool_calls": tools.manifest(), "overrides": overrides,
                 "agent_meta": {"requests": usage["requests"], "cached": usage["cached"]},
                 "narrative_source": "groq" if client.available else "deterministic",
             }),
+            run_id,
         ),
     )
     exception_status = "awaiting_approval" if status == "pending" else "needs_human"

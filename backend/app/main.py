@@ -12,6 +12,7 @@ import os
 import random
 import threading
 import time
+import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,8 +59,13 @@ SEED_SHIPMENTS = int(os.environ.get("SENTINEL_SEED_SHIPMENTS", "900"))
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
 
+def _startup_log(step: str) -> None:
+    print(f"[{now_iso()}] [startup] {step}", flush=True)
+
+
 def _bootstrap_pipelines(exception_rows: list[tuple[str, str]]) -> None:
     """Populate initial deterministic proposals in the background after startup."""
+    _startup_log(f"_bootstrap_pipelines start count={len(exception_rows)}")
     for exception_id, dest_tenant in exception_rows:
         try:
             with db() as conn:
@@ -69,35 +75,75 @@ def _bootstrap_pipelines(exception_rows: list[tuple[str, str]]) -> None:
                     allow_ai=False,
                 )
         except Exception as exc:  # noqa: BLE001 - bootstrap must not fail on one bad case
-            print(f"[bootstrap] pipeline failed for {exception_id}: {exc}")
+            _startup_log(f"_bootstrap_pipelines failed for {exception_id}: {exc}")
+    _startup_log("_bootstrap_pipelines complete")
+
+
+def _bootstrap_seed_and_detect() -> None:
+    """Seed demo shipments, detect exceptions, and run initial deterministic pipelines."""
+    _startup_log(f"seed_simulator start shipments={SEED_SHIPMENTS}")
+    exception_rows: list[tuple[str, str]] = []
+    try:
+        with db() as conn:
+            locked = conn.execute("SELECT pg_try_advisory_xact_lock(424242)").fetchone()[0]
+            if not locked:
+                _startup_log("seed_simulator skipped (another worker holds bootstrap lock)")
+                return
+            if conn.execute("SELECT COUNT(*) FROM shipments").fetchone()[0]:
+                _startup_log("seed_simulator skipped (shipments already present)")
+                return
+            seed_simulator(conn, shipments=SEED_SHIPMENTS, seed_value=42)
+            _startup_log("seed_simulator complete")
+            _startup_log("detect_all start")
+            detect_all(conn)
+            _startup_log("detect_all complete")
+            exception_rows = [
+                (row[0], row[1])
+                for row in conn.execute(
+                    "SELECT e.id, s.dest_tenant_id FROM exceptions e JOIN shipments s ON s.id = e.shipment_id"
+                    " ORDER BY e.detected_at ASC"
+                ).fetchall()
+            ]
+    except Exception as exc:  # noqa: BLE001 - never crash background seed silently
+        _startup_log(f"_bootstrap_seed_and_detect failed: {exc}\n{traceback.format_exc()}")
+        return
+    if exception_rows:
+        _bootstrap_pipelines(exception_rows)
 
 
 def _bootstrap() -> None:
+    _startup_log("_bootstrap start")
+    _startup_log("db pool & connectivity check start")
+    with db() as conn:
+        conn.execute("SELECT 1").fetchone()
+    _startup_log("db pool & connectivity check complete")
+
+    _startup_log("migrations check/upgrade start")
     init_db()
-    exception_rows: list[tuple[str, str]] = []
+    _startup_log("migrations check/upgrade complete")
+
+    _startup_log(
+        f"llm config backend={config.backend()} groq_configured={config.groq_configured()} demo_mode={config.demo_mode()}"
+    )
+
     with db() as conn:
         count = conn.execute("SELECT COUNT(*) FROM shipments").fetchone()[0]
         if count:
+            _startup_log(f"_bootstrap complete (existing shipments={count})")
             return
-        seed_simulator(conn, shipments=SEED_SHIPMENTS, seed_value=42)
-        detect_all(conn)
-        exception_rows = [
-            (row[0], row[1])
-            for row in conn.execute(
-                "SELECT e.id, s.dest_tenant_id FROM exceptions e JOIN shipments s ON s.id = e.shipment_id"
-                " ORDER BY e.detected_at ASC"
-            ).fetchall()
-        ]
-    # Bootstrap always uses the deterministic path: seeding 900 shipments must never
-    # spend Groq quota, and running initial pipelines in a background thread lets the
-    # HTTP server bind $PORT and answer healthchecks immediately.
-    if exception_rows:
-        threading.Thread(
-            target=_bootstrap_pipelines,
-            args=(exception_rows,),
-            daemon=True,
-            name="sentinel-bootstrap-pipelines",
-        ).start()
+        # Seed static tenants/products/lots synchronously so /api/auth/tenants works immediately.
+        _startup_log("seed_static start")
+        Simulator(conn, seed=42).seed_static()
+        _startup_log("seed_static complete")
+
+    # Run heavy 900-shipment seeding + detection + pipelines in the background so Uvicorn
+    # binds $PORT and reaches `Application startup complete` immediately.
+    threading.Thread(
+        target=_bootstrap_seed_and_detect,
+        daemon=True,
+        name="sentinel-bootstrap-seed",
+    ).start()
+    _startup_log("_bootstrap complete (background seeding started)")
 
 
 @asynccontextmanager
@@ -348,11 +394,11 @@ def overview(ctx: TenantContext = Depends(current_tenant)) -> dict[str, Any]:
         totals = one(
             conn,
             f"SELECT COUNT(*) total,"
-            f" SUM(CASE WHEN e.status IN ('open','awaiting_approval','needs_human','investigating') THEN 1 ELSE 0 END) open,"
-            f" SUM(CASE WHEN e.status = 'awaiting_approval' THEN 1 ELSE 0 END) awaiting,"
-            f" SUM(CASE WHEN e.suspect AND e.status NOT IN ('resolved','closed') THEN 1 ELSE 0 END) suspect,"
-            f" SUM(CASE WHEN e.status = 'resolved' THEN 1 ELSE 0 END) resolved,"
-            f" SUM(CASE WHEN e.status = 'closed' THEN 1 ELSE 0 END) closed {scope}",
+            f" COALESCE(SUM(CASE WHEN e.status IN ('open','awaiting_approval','needs_human','investigating') THEN 1 ELSE 0 END), 0) open,"
+            f" COALESCE(SUM(CASE WHEN e.status = 'awaiting_approval' THEN 1 ELSE 0 END), 0) awaiting,"
+            f" COALESCE(SUM(CASE WHEN e.suspect AND e.status NOT IN ('resolved','closed') THEN 1 ELSE 0 END), 0) suspect,"
+            f" COALESCE(SUM(CASE WHEN e.status = 'resolved' THEN 1 ELSE 0 END), 0) resolved,"
+            f" COALESCE(SUM(CASE WHEN e.status = 'closed' THEN 1 ELSE 0 END), 0) closed {scope}",
             params,
         ) or {}
         mix = rows(
@@ -365,7 +411,7 @@ def overview(ctx: TenantContext = Depends(current_tenant)) -> dict[str, Any]:
         )
         throughput = rows(
             conn,
-            "SELECT to_char(v.event_time AT TIME ZONE 'UTC', 'YYYY-MM-DD') day, COUNT(*) events FROM events v"
+            "SELECT to_char(v.event_time AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, COUNT(*) events FROM events v"
             " JOIN shipments s ON s.id = v.shipment_id"
             " WHERE (s.source_tenant_id = ? OR s.dest_tenant_id = ?)"
             " GROUP BY day ORDER BY day DESC LIMIT 14",
@@ -373,7 +419,7 @@ def overview(ctx: TenantContext = Depends(current_tenant)) -> dict[str, Any]:
         )
         exception_days = rows(
             conn,
-            f"SELECT to_char(e.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') day, COUNT(*) count {scope} GROUP BY day ORDER BY day DESC LIMIT 14",
+            f"SELECT to_char(e.detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, COUNT(*) count {scope} GROUP BY day ORDER BY day DESC LIMIT 14",
             params,
         )
         queue = rows(
@@ -1035,17 +1081,19 @@ def inject(body: InjectRequest | None = None, ctx: TenantContext = Depends(curre
         sim.generate_shipment(0, forced_fault=fault, forced_ambiguous=body.ambiguous)
         conn.commit()
         created = detect_all(conn, load_bundles(conn))
+        conn.commit()
         shipment_id = created[0]["shipment_id"] if created else None
-        results = []
-        for item in created:
-            if item["shipment_id"] != shipment_id:
-                continue
-            target = one(conn, "SELECT dest_tenant_id FROM shipments WHERE id = ?", (item["shipment_id"],))
-            run_ctx = _tenant_context(conn, target["dest_tenant_id"], "compliance_analyst")
-            try:
-                results.append(run_pipeline(conn, item["id"], run_ctx, llm=LLMClient(conn=conn), actor=ctx.name))
-            except Exception as exc:  # noqa: BLE001
-                results.append({"exception_id": item["id"], "error": str(exc)})
+    results = []
+    for item in created:
+        if item["shipment_id"] != shipment_id:
+            continue
+        try:
+            with db() as p_conn:
+                target = one(p_conn, "SELECT dest_tenant_id FROM shipments WHERE id = ?", (item["shipment_id"],))
+                run_ctx = _tenant_context(p_conn, target["dest_tenant_id"], "compliance_analyst")
+                results.append(run_pipeline(p_conn, item["id"], run_ctx, llm=LLMClient(conn=p_conn), actor=ctx.name))
+        except Exception as exc:  # noqa: BLE001
+            results.append({"exception_id": item["id"], "error": str(exc)})
     navigate_to = None
     with db() as conn:
         for item in created:

@@ -408,6 +408,18 @@ class Simulator:
         if fault_type == "E5":
             candidates = [item for item in self._prior_serials[gtin] if item["ship_time"] < ship_time]
             if not candidates:
+                # For live /api/demo/inject runs on a fresh Simulator instance, load a prior serial from DB.
+                db_prior = self.conn.execute(
+                    "SELECT s.sgtin, sh.id AS shipment_id, sh.dest_gln AS gln, sh.ship_date AS ship_time"
+                    " FROM serials s JOIN event_epcs ep ON ep.sgtin = s.sgtin"
+                    " JOIN events e ON e.id = ep.event_id"
+                    " JOIN shipments sh ON sh.id = e.shipment_id"
+                    " WHERE s.gtin = ? AND sh.ship_date < ? LIMIT 1",
+                    (gtin, ship_time.isoformat()),
+                ).fetchone()
+                if db_prior:
+                    candidates = [dict(db_prior)]
+            if not candidates:
                 # A duplicate is only meaningful against an earlier shipment.
                 fault_type = None
             else:

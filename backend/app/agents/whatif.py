@@ -13,6 +13,20 @@ from typing import Any
 from . import llm_client, schemas
 
 ACTIONS = {
+    "REQUEST_COMMISSIONING_DATA": "Ask the manufacturer to upload missing commissioning EPCIS records.",
+    "REQUEST_CORRECTED_LOT_DATA": "Ask the trading partner to correct the mismatched lot number.",
+    "REQUEST_CORRECTED_EXPIRY_DATA": "Ask the trading partner to correct the mismatched expiry date.",
+    "REQUEST_CORRECTED_AGGREGATION": "Ask the sender to supply or correct the parent-child aggregation event.",
+    "REQUEST_MISSING_SHIPPING_DATA": "Ask the sender to transmit the missing EPCIS shipping event.",
+    "REQUEST_CORRECTED_RECEIVING_DATA": "Ask the receiver to transmit or correct the EPCIS receiving event.",
+    "WAIT_FOR_TRANSMISSION": "Hold the case open within the configured EPCIS transmission grace window.",
+    "INVESTIGATE_CARRIER": "Contact the carrier and sender to trace physical custody and proof of delivery.",
+    "ESCALATE_SUSPECT": "Escalate to the DSCSA suspect-product investigation process with a 24h clock.",
+    "QUARANTINE_PRODUCT": "Place affected units in physical quarantine pending suspect-product investigation.",
+    "HOLD_PRODUCT": "Place the affected consignment on operational hold pending verification.",
+    "REQUEST_ROUTING_CORRECTION": "Ask the sender to correct the ship-to GLN routing record.",
+    "RECONCILE_COMMERCIAL_DOCS": "Reconcile serialized EPCIS counts against the ASN, PO, and invoice.",
+    # Legacy aliases preserved for backward compatibility
     "REQUEST_CORRECTED_DATA": "Ask the partner to re-send the record.",
     "WAIT_FOR_DELAYED_DATA": "Hold the case open for the partner's retry window.",
     "ESCALATE_SUSPECT_PRODUCT": "Escalate to the suspect-product process with a 24h clock.",
@@ -26,6 +40,19 @@ SYSTEM = (
 )
 
 FALLBACK_RISK = {
+    "REQUEST_COMMISSIONING_DATA": ("Resolves missing upstream commissioning records.", "Shipment stays on hold pending manufacturer reply", "low"),
+    "REQUEST_CORRECTED_LOT_DATA": ("Corrects clerical lot mismatches cleanly.", "Product remains held until corrected record arrives", "low"),
+    "REQUEST_CORRECTED_EXPIRY_DATA": ("Aligns expiry master data before dispensing.", "Product remains held until verified", "low"),
+    "REQUEST_CORRECTED_AGGREGATION": ("Restores parent SSCC to child SGTIN hierarchy.", "Receiving/putaway delayed until hierarchy is fixed", "low"),
+    "REQUEST_MISSING_SHIPPING_DATA": ("Obtains missing upstream EPCIS shipping event.", "Delays receiving clearance", "low"),
+    "REQUEST_CORRECTED_RECEIVING_DATA": ("Closes missing receipt reporting gap.", "Inventory reconciliation delayed", "low"),
+    "WAIT_FOR_TRANSMISSION": ("Avoids premature partner escalation during grace window.", "Hold time grows if data never arrives", "low"),
+    "INVESTIGATE_CARRIER": ("Locates physical shipment or confirms in-transit loss.", "Requires carrier cooperation", "medium"),
+    "ESCALATE_SUSPECT": ("Satisfies mandatory DSCSA suspect-product escalation.", "Triggers formal 24h compliance workflow", "low"),
+    "QUARANTINE_PRODUCT": ("Prevents suspect units from entering distribution.", "Blocks downstream order fulfillment", "low"),
+    "HOLD_PRODUCT": ("Prevents premature release while evidence is gathered.", "Operational hold delays fulfillment", "low"),
+    "REQUEST_ROUTING_CORRECTION": ("Fixes ship-to GLN discrepancy with sender.", "Shipment remains held until routing is confirmed", "low"),
+    "RECONCILE_COMMERCIAL_DOCS": ("Resolves short/over shipment against ASN and PO.", "May require physical recount if docs disagree", "medium"),
     "REQUEST_CORRECTED_DATA": ("Fastest route to resolution when the defect is clerical.", "Shipment stays on hold", "low"),
     "WAIT_FOR_DELAYED_DATA": ("Avoids an unnecessary partner dispute.", "Hold time grows", "low"),
     "ESCALATE_SUSPECT_PRODUCT": ("Meets the DSCSA suspect-product obligation.", "Slower, triggers formal review", "low"),
