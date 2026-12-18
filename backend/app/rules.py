@@ -95,7 +95,7 @@ def load_bundles(conn: PgConnection, shipment_id: str | None = None) -> dict[str
         line_rows = rows(conn, "SELECT * FROM transaction_lines WHERE shipment_id = ?", (shipment_id,))
     else:
         shipment_rows = rows(conn, "SELECT * FROM shipments")
-        event_rows = rows(conn, "SELECT * FROM events ORDER BY event_time ASC")
+        event_rows = rows(conn, "SELECT * FROM events ORDER BY event_time ASC, id ASC")
         agg_rows = rows(conn, "SELECT * FROM aggregations")
         line_rows = rows(conn, "SELECT * FROM transaction_lines")
 
@@ -125,8 +125,8 @@ def load_bundles(conn: PgConnection, shipment_id: str | None = None) -> dict[str
 
 def epc_index(conn: PgConnection) -> dict[str, list[str]]:
     index: dict[str, list[str]] = defaultdict(list)
-    for event_id, sgtin in conn.execute("SELECT event_id, sgtin FROM event_epcs"):
-        index[event_id].append(sgtin)
+    for row in conn.execute("SELECT event_id, sgtin FROM event_epcs"):
+        index[row[0]].append(row[1])
     return index
 
 
