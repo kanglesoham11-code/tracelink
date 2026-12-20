@@ -197,9 +197,6 @@ export function Evaluation() {
                 Real-time Sentinel pipeline & guardrail activity
               </h3>
             </div>
-            <span className={`chip ${data.live.audit.valid ? "chip-mint" : "chip-crimson"}`}>
-              Audit chain {data.live.audit.valid ? "verified" : "broken"} · {data.live.audit.count} entries
-            </span>
           </div>
           <div className="grid grid-cols-2 border-t border-white/[0.055] lg:grid-cols-4">
             {[
