@@ -561,7 +561,7 @@ export function PartnerRiskBoard() {
           <div className="eyebrow mb-1">Partner SLA</div>
           <PanelHeader title="Partner risk" action={<ShieldAlert size={14} className="text-mist-600" />} />
         </div>
-        <span className="mono text-[9px] text-mist-600">
+        <span className="mono text-[10.5px] text-mist-400">
           {data ? `${data.window_days}d window · 0–100` : "scoring"}
         </span>
       </div>
@@ -571,9 +571,9 @@ export function PartnerRiskBoard() {
         )}
         {error && <div className="px-5 py-6 text-[10.5px] text-[#d99c9c]">{error}</div>}
         {data?.partners.map((partner) => (
-          <div key={partner.partner_gln} className="border-b border-white/[0.04] px-5 py-3 last:border-0">
+          <div key={partner.partner_gln} className="border-b border-white/[0.04] px-5 py-3.5 last:border-0">
             <div className="flex items-center gap-2">
-              <span className="text-[11.5px] font-medium text-mist-200">{partner.partner_name}</span>
+              <span className="text-[12.5px] font-medium text-mist-100">{partner.partner_name}</span>
               <span
                 className={`chip ${
                   partner.risk_level === "high" ? "chip-crimson" : partner.risk_level === "medium" ? "chip-amber" : "chip-mint"
@@ -581,11 +581,11 @@ export function PartnerRiskBoard() {
               >
                 {partner.risk_level} · {partner.risk_score}
               </span>
-              <span className="mono ml-auto text-[9px] text-mist-600">
+              <span className="mono ml-auto text-[11px] text-mist-400">
                 {partner.metrics.total_exceptions} cases · {partner.metrics.avg_resolution_hours}h MTTR
               </span>
             </div>
-            <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
+            <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
               <div
                 className={`h-full rounded-full ${
                   partner.risk_level === "high" ? "bg-crimson/75" : partner.risk_level === "medium" ? "bg-amber/75" : "bg-signal/70"
@@ -593,16 +593,16 @@ export function PartnerRiskBoard() {
                 style={{ width: `${partner.risk_score}%` }}
               />
             </div>
-            <div className="mt-1.5 flex items-start gap-2">
-              <span className="mono shrink-0 text-[8.5px] text-mist-600">
+            <div className="mt-2 flex items-start gap-2.5">
+              <span className="mono shrink-0 text-[11px] font-medium text-mist-300">
                 {partner.top_issue_types.join(" · ") || "no repeats"}
               </span>
-              <span className="text-[9.5px] leading-relaxed text-mist-500">{partner.ai_summary}</span>
+              <span className="text-[12px] leading-relaxed text-mist-300">{partner.ai_summary}</span>
             </div>
           </div>
         ))}
       </div>
-      <div className="border-t border-white/[0.055] px-5 py-2 text-[9px] text-mist-600">
+      <div className="border-t border-white/[0.055] px-5 py-2.5 text-[10.5px] text-mist-400">
         Deterministic score, optional Groq explanation. Tenant-visible lanes only.
       </div>
     </Panel>
