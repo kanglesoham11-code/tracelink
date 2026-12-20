@@ -202,8 +202,8 @@ export function Overview() {
             </div>
           )}
           <div className="border-t border-white/[0.055] px-5 py-3 text-[10px] leading-relaxed text-mist-600">
-            Escalation and the clock are enforced in <span className="mono text-mist-400">guardrail.enforce()</span>,
-            not in a prompt.
+            Escalation and the 24-hour notification clock are enforced automatically by policy rules, never left to AI
+            discretion.
           </div>
         </Panel>
 
