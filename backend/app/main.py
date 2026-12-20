@@ -916,12 +916,13 @@ def eval_summary(claims: dict[str, Any] = Depends(current_claims)) -> dict[str, 
     with db() as conn:
         stored = one(conn, "SELECT value FROM meta WHERE key = 'eval_report'")
         detection = detection_report(conn)
+        live = live_telemetry(conn)
         counts = {
             "exceptions": conn.execute("SELECT COUNT(*) FROM exceptions").fetchone()[0],
             "labelled": conn.execute("SELECT COUNT(*) FROM exceptions WHERE truth_code IS NOT NULL").fetchone()[0],
         }
     report = json.loads(stored["value"]) if stored else None
-    return {"report": report, "detection": detection, "counts": counts}
+    return {"report": report, "detection": detection, "live": live, "counts": counts}
 
 
 # A hosted evaluation is slow on the free tier (tokens are paced per minute), so the
@@ -949,7 +950,7 @@ def _eval_snapshot() -> dict[str, Any]:
 
 
 def _run_eval_job(sample: int, groq_limit: int) -> None:
-    from .evalharness import run_evaluation
+    from .evalharness import live_telemetry, run_evaluation
 
     started = time.time()
     # Global weighting so the bar never sits at 0% for a whole slow phase.

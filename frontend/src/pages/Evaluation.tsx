@@ -5,11 +5,12 @@ import { InjectionTestPanel } from "../components/ai";
 import { api } from "../lib/api";
 import { dateTime, pct } from "../lib/format";
 import { useApi } from "../lib/useApi";
-import type { EvalReport } from "../types";
+import type { EvalReport, LiveTelemetry } from "../types";
 
 interface Summary {
   report: EvalReport | null;
   detection: EvalReport["detection"];
+  live?: LiveTelemetry;
   counts: { exceptions: number; labelled: number };
 }
 
@@ -187,6 +188,54 @@ export function Evaluation() {
         </div>
       </div>
 
+      {data?.live && (
+        <Panel flush>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5">
+            <div>
+              <div className="eyebrow mb-1">Live PostgreSQL telemetry</div>
+              <h3 className="text-[13px] font-semibold text-mist-100">
+                Real-time Sentinel pipeline & guardrail activity
+              </h3>
+            </div>
+            <span className={`chip ${data.live.audit.valid ? "chip-mint" : "chip-crimson"}`}>
+              Audit chain {data.live.audit.valid ? "verified" : "broken"} · {data.live.audit.count} entries
+            </span>
+          </div>
+          <div className="grid grid-cols-2 border-t border-white/[0.055] lg:grid-cols-4">
+            {[
+              {
+                label: "Guardrail blocks",
+                value: `${data.live.proposals.guardrail_blocked}`,
+                note: `${data.live.proposals.guardrail_overrides} policy overrides across ${data.live.proposals.total} active proposals`,
+              },
+              {
+                label: "Critic verdicts",
+                value: `${data.live.proposals.critic_revise + data.live.proposals.critic_block}`,
+                note: `${data.live.proposals.critic_pass} pass · ${data.live.proposals.critic_revise} revise · ${data.live.proposals.critic_block} block`,
+              },
+              {
+                label: "Human decisions",
+                value: `${data.live.proposals.approved + data.live.proposals.rejected}`,
+                note: `${data.live.proposals.approved} approved · ${data.live.proposals.rejected} rejected · ${data.live.proposals.pending + data.live.proposals.blocked_status} open`,
+              },
+              {
+                label: "Agent runs",
+                value: `${data.live.agent_runs.total}`,
+                note: `${data.live.agent_runs.groq_runs} Groq · ${data.live.agent_runs.deterministic_runs} deterministic · ${(data.live.agent_runs.input_tokens + data.live.agent_runs.output_tokens).toLocaleString()} tok`,
+              },
+            ].map((item, idx) => (
+              <div key={item.label} className={`p-4 ${idx > 0 ? "border-l border-white/[0.06]" : ""}`}>
+                <div className="eyebrow">{item.label}</div>
+                <div className="tnum mt-1.5 text-[24px] font-semibold leading-none tracking-[-0.03em] text-mist-50">
+                  {item.value}
+                </div>
+                <div className="mt-1.5 text-[11px] text-mist-400">{item.note}</div>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+
       {!report ? (
         <Panel>
           <div className="flex flex-col items-center gap-3 py-12 text-center">
@@ -264,6 +313,7 @@ export function Evaluation() {
                       { label: "Unsupported citations", field: "unsupported_claim_rate" as const, kind: "pct" as const },
                       { label: "Critic block rate", field: "critic_block_rate" as const, kind: "pct" as const },
                       { label: "Guardrail blocks", field: "guardrail_blocked" as const, kind: "count" as const },
+                      { label: "Guardrail overrides", field: "guardrail_overrides" as const, kind: "count" as const },
                       { label: "p95 latency", field: "p95_latency_ms" as const, kind: "ms" as const },
                       { label: "Tokens / exception", field: "estimated_tokens_per_exception" as const, kind: "count" as const },
                       { label: "Groq requests / exception", field: "avg_requests_per_exception" as const, kind: "count" as const },

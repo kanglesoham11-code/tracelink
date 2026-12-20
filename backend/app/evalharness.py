@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import _tenant_context, run_pipeline
-from .db import PgConnection, append_audit, connect, db, init_db, now_iso, one, rows
+from .db import PgConnection, append_audit, connect, db, init_db, now_iso, one, rows, verify_audit_chain
 from .rules import TYPE_LABEL, TYPE_META, detection_report
 from .tools import ToolLayer, is_event_visible
 
@@ -325,6 +325,86 @@ class _RollbackOnlyConn:
         pass
 
 
+def live_telemetry(conn: PgConnection) -> dict[str, Any]:
+    """Aggregate real-time guardrail, critic, agent run, and decision metrics from PostgreSQL."""
+    exc_row = one(
+        conn,
+        "SELECT COUNT(*) total,"
+        " COALESCE(SUM(CASE WHEN status IN ('open','awaiting_approval','needs_human','investigating') THEN 1 ELSE 0 END), 0) active,"
+        " COALESCE(SUM(CASE WHEN status = 'awaiting_approval' THEN 1 ELSE 0 END), 0) awaiting_approval,"
+        " COALESCE(SUM(CASE WHEN status = 'needs_human' THEN 1 ELSE 0 END), 0) needs_human,"
+        " COALESCE(SUM(CASE WHEN status = 'resolved' THEN 1 ELSE 0 END), 0) resolved,"
+        " COALESCE(SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END), 0) closed,"
+        " COALESCE(SUM(CASE WHEN suspect THEN 1 ELSE 0 END), 0) suspect"
+        " FROM exceptions",
+    ) or {}
+    props = rows(conn, "SELECT status, guardrail, critic, agent_meta FROM proposals WHERE status != 'superseded'")
+    guardrail_blocked = 0
+    guardrail_overrides = 0
+    critic_pass = critic_revise = critic_block = 0
+    pending = approved = rejected = blocked_status = 0
+    for p in props:
+        st = p.get("status")
+        if st == "pending":
+            pending += 1
+        elif st == "approved":
+            approved += 1
+        elif st == "rejected":
+            rejected += 1
+        elif st == "blocked":
+            blocked_status += 1
+        g = json.loads(p["guardrail"]) if p.get("guardrail") else {}
+        if not g.get("passed", True):
+            guardrail_blocked += 1
+        meta = json.loads(p["agent_meta"] or "{}") if p.get("agent_meta") else {}
+        ov = g.get("overrides") or meta.get("overrides") or []
+        guardrail_overrides += len(ov)
+        c = json.loads(p["critic"] or "{}") if p.get("critic") else {}
+        verdict = c.get("critic_verdict")
+        if verdict == "pass":
+            critic_pass += 1
+        elif verdict == "revise":
+            critic_revise += 1
+        elif verdict == "block":
+            critic_block += 1
+
+    run_row = one(
+        conn,
+        "SELECT COUNT(*) total,"
+        " COALESCE(SUM(CASE WHEN LEFT(backend, 4) = 'groq' THEN 1 ELSE 0 END), 0) groq_runs,"
+        " COALESCE(SUM(CASE WHEN LEFT(backend, 4) != 'groq' THEN 1 ELSE 0 END), 0) deterministic_runs,"
+        " COALESCE(SUM(input_tokens), 0) input_tokens,"
+        " COALESCE(SUM(output_tokens), 0) output_tokens,"
+        " COALESCE(AVG(latency_ms), 0) avg_latency_ms"
+        " FROM agent_runs",
+    ) or {}
+    audit = verify_audit_chain(conn)
+    return {
+        "exceptions": {k: int(v or 0) for k, v in exc_row.items()},
+        "proposals": {
+            "total": len(props),
+            "pending": pending,
+            "approved": approved,
+            "rejected": rejected,
+            "blocked_status": blocked_status,
+            "guardrail_blocked": guardrail_blocked,
+            "guardrail_overrides": guardrail_overrides,
+            "critic_pass": critic_pass,
+            "critic_revise": critic_revise,
+            "critic_block": critic_block,
+        },
+        "agent_runs": {
+            "total": int(run_row.get("total") or 0),
+            "groq_runs": int(run_row.get("groq_runs") or 0),
+            "deterministic_runs": int(run_row.get("deterministic_runs") or 0),
+            "input_tokens": int(run_row.get("input_tokens") or 0),
+            "output_tokens": int(run_row.get("output_tokens") or 0),
+            "avg_latency_ms": round(float(run_row.get("avg_latency_ms") or 0.0), 1),
+        },
+        "audit": audit,
+    }
+
+
 def run_evaluation(
     db_path: Path | None = None, sample_size: int = 60, groq_limit: int = 20,
     progress: Any = None,
@@ -405,6 +485,7 @@ def run_evaluation(
                 "sample": len(sample),
             },
             "detection": detection,
+            "live": live_telemetry(conn),
             "configs": {"A": config_a, "B": config_b, "C": config_c, "D": config_d},
             "groq_cap": max(1, groq_limit) if hosted else None,
             "report_time_s": round(elapsed, 2),

@@ -341,6 +341,39 @@ export interface OverviewData {
   }[];
 }
 
+export interface LiveTelemetry {
+  exceptions: {
+    total: number;
+    active: number;
+    awaiting_approval: number;
+    needs_human: number;
+    resolved: number;
+    closed: number;
+    suspect: number;
+  };
+  proposals: {
+    total: number;
+    pending: number;
+    approved: number;
+    rejected: number;
+    blocked_status: number;
+    guardrail_blocked: number;
+    guardrail_overrides: number;
+    critic_pass: number;
+    critic_revise: number;
+    critic_block: number;
+  };
+  agent_runs: {
+    total: number;
+    groq_runs: number;
+    deterministic_runs: number;
+    input_tokens: number;
+    output_tokens: number;
+    avg_latency_ms: number;
+  };
+  audit: { valid: boolean; count: number };
+}
+
 export interface EvalReport {
   generated_at: string;
   seed: string | null;
