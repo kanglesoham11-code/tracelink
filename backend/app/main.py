@@ -49,6 +49,7 @@ from .db import (
     verify_audit_chain,
 )
 from .epcis import EPCISDocument, iso, utcnow
+from .evalharness import live_telemetry
 from .guardrail import ALLOWED_ACTIONS
 from .llm import LLMClient
 from .rules import TYPE_LABEL, TYPE_META, detect_all, detection_report, load_bundles
