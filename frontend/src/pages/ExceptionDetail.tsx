@@ -279,6 +279,7 @@ export function ExceptionPage() {
                     analysis={data.root_cause_analysis}
                     detection={data.exception_detection}
                     completeness={data.investigation_completeness}
+                    onInspectEvent={setEventId}
                   />
                 </div>
 

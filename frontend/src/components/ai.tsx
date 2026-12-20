@@ -305,14 +305,53 @@ const CLASS_TONE: Record<RootCauseClass, string> = {
   UNKNOWN: "chip-crimson",
 };
 
+function EvidenceChips({
+  ids,
+  onInspectEvent,
+}: {
+  ids: string[];
+  onInspectEvent?: (id: string) => void;
+}) {
+  if (!ids.length) {
+    return (
+      <div className="mt-1.5 text-[10.5px] text-mist-400">
+        Evidence: No direct supporting event IDs in visible scope
+      </div>
+    );
+  }
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <span className="eyebrow !text-[9.5px] !text-mist-400">Evidence</span>
+      {ids.map((id) =>
+        onInspectEvent ? (
+          <button
+            key={id}
+            type="button"
+            className="chip chip-mint cursor-pointer hover:brightness-110"
+            onClick={() => onInspectEvent(id)}
+          >
+            <span className="mono">{id}</span>
+          </button>
+        ) : (
+          <span key={id} className="chip chip-mint">
+            <span className="mono">{id}</span>
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
 export function RootCausePanel({
   analysis,
   detection,
   completeness,
+  onInspectEvent,
 }: {
   analysis: RootCauseAnalysis | null;
   detection: ExceptionDetection | null;
   completeness: number;
+  onInspectEvent?: (id: string) => void;
 }) {
   if (!analysis) {
     return (
@@ -338,55 +377,57 @@ export function RootCausePanel({
           <span className={`chip ${CLASS_TONE[analysis.classification]}`}>
             Root cause {analysis.classification.toLowerCase()}
           </span>
-          <span className="mono text-[9px] text-mist-600">
+          <span className="mono text-[10.5px] text-mist-300">
             {Math.round(completeness * 100)}% complete
           </span>
         </div>
       </div>
-      <div className="border-t border-white/[0.055] px-5 py-3">
+      <div className="border-t border-white/[0.055] px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="mono text-[9px] text-mist-500">{analysis.code}</span>
-          <span className="text-[11.5px] leading-relaxed text-mist-200">{analysis.statement}</span>
+          <span className="mono text-[11px] font-medium text-mist-300">{analysis.code}</span>
+          <span className="text-[12.5px] leading-relaxed text-mist-100">{analysis.statement}</span>
         </div>
-        <p className="mt-1.5 text-[9.5px] leading-relaxed text-mist-600">
+        <EvidenceChips ids={analysis.supporting_evidence_ids} onInspectEvent={onInspectEvent} />
+        <p className="mt-2 text-[11px] leading-relaxed text-mist-400">
           The exception is proven by the deterministic rule. The cause is a separate judgement and is
           not inflated to match it.
         </p>
         {analysis.alternatives.length > 0 && (
-          <div className="mt-2.5 space-y-1.5 border-t border-white/[0.05] pt-2.5">
+          <div className="mt-3 space-y-2.5 border-t border-white/[0.05] pt-3">
             {analysis.alternatives.map((item) => (
-              <div key={item.code} className="flex items-start gap-2">
+              <div key={item.code} className="flex items-start gap-2.5">
                 <span className={`chip shrink-0 ${CLASS_TONE[item.classification]}`}>
                   {item.classification.toLowerCase()}
                 </span>
                 <div className="min-w-0">
-                  <div className="mono text-[8.5px] text-mist-500">
+                  <div className="mono text-[10.5px] text-mist-300">
                     {item.code} · {Math.round(item.likelihood * 100)}%
                   </div>
-                  <div className="text-[10.5px] leading-relaxed text-mist-400">{item.statement}</div>
+                  <div className="text-[12px] leading-relaxed text-mist-200">{item.statement}</div>
+                  <EvidenceChips ids={item.supporting_evidence_ids} onInspectEvent={onInspectEvent} />
                 </div>
               </div>
             ))}
           </div>
         )}
         {(analysis.contradictory_evidence.length > 0 || analysis.missing_evidence.length > 0) && (
-          <div className="mt-2.5 grid gap-2 border-t border-white/[0.05] pt-2.5 sm:grid-cols-2">
+          <div className="mt-3 grid gap-2.5 border-t border-white/[0.05] pt-3 sm:grid-cols-2">
             {analysis.contradictory_evidence.length > 0 && (
               <div>
-                <div className="eyebrow !text-[9px]">Contradictory evidence</div>
+                <div className="eyebrow !text-[10.5px] !text-mist-400">Contradictory evidence</div>
                 {analysis.contradictory_evidence.map((item) => (
-                  <div key={item} className="mt-1 flex items-start gap-1.5 text-[9.5px] leading-relaxed text-[#d9b48c]">
-                    <AlertTriangle size={9} className="mt-0.5 shrink-0" /> {item}
+                  <div key={item} className="mt-1 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-[#e5c198]">
+                    <AlertTriangle size={11} className="mt-0.5 shrink-0" /> {item}
                   </div>
                 ))}
               </div>
             )}
             {analysis.missing_evidence.length > 0 && (
               <div>
-                <div className="eyebrow !text-[9px]">Missing evidence</div>
+                <div className="eyebrow !text-[10.5px] !text-mist-400">Missing evidence</div>
                 {analysis.missing_evidence.map((item) => (
-                  <div key={item} className="mt-1 flex items-start gap-1.5 text-[9.5px] leading-relaxed text-mist-500">
-                    <CircleHelp size={9} className="mt-0.5 shrink-0" /> {item}
+                  <div key={item} className="mt-1 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-mist-300">
+                    <CircleHelp size={11} className="mt-0.5 shrink-0" /> {item}
                   </div>
                 ))}
               </div>
