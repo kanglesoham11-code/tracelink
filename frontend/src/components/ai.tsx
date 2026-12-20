@@ -456,12 +456,12 @@ export function AlternativesPanel({
                 <Icon size={13} className="mt-0.5 shrink-0 text-mist-400" />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11.5px] font-medium text-mist-200">{item.label}</span>
+                    <span className="text-[12.5px] font-medium text-mist-100">{item.label}</span>
                     <span className={`chip ${style.tone}`}>{item.status.replace(/_/g, " ").toLowerCase()}</span>
                     {item.mandatory && <span className="chip chip-crimson">policy</span>}
                     {item.is_proposed && <span className="chip">current</span>}
                   </span>
-                  <span className="mt-1 block text-[10px] leading-relaxed text-mist-500">{item.reasoning}</span>
+                  <span className="mt-1 block text-[12px] leading-relaxed text-mist-300">{item.reasoning}</span>
                 </span>
                 <ChevronRight
                   size={11}
@@ -471,19 +471,19 @@ export function AlternativesPanel({
               {expanded && (
                 <div className="px-3.5 pb-3 pl-9">
                   <div className="grid gap-2 sm:grid-cols-2">
-                    <AltList title="Benefits" items={item.benefits} tone="text-mint/80" />
-                    <AltList title="Operational risk" items={item.operational_risks} tone="text-[#d9b48c]" />
-                    <AltList title="Compliance risk" items={item.compliance_risks} tone="text-[#d99c9c]" />
-                    <AltList title="Preconditions" items={item.preconditions} tone="text-mist-400" />
-                    <AltList title="Missing information" items={item.missing_information} tone="text-mist-500" />
+                    <AltList title="Benefits" items={item.benefits} tone="text-mint" />
+                    <AltList title="Operational risk" items={item.operational_risks} tone="text-[#e5c198]" />
+                    <AltList title="Compliance risk" items={item.compliance_risks} tone="text-[#e5a6a6]" />
+                    <AltList title="Preconditions" items={item.preconditions} tone="text-mist-200" />
+                    <AltList title="Missing information" items={item.missing_information} tone="text-mist-300" />
                   </div>
                   {item.what_would_change && (
-                    <div className="mt-2 text-[9.5px] leading-relaxed text-mist-500">
-                      <span className="text-mist-400">Would change the recommendation:</span>{" "}
+                    <div className="mt-2.5 text-[11.5px] leading-relaxed text-mist-300">
+                      <span className="font-medium text-mist-200">Would change the recommendation:</span>{" "}
                       {item.what_would_change}
                     </div>
                   )}
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
                     <button
                       className="btn btn-ghost btn-sm"
                       disabled={busy !== null}
@@ -492,30 +492,30 @@ export function AlternativesPanel({
                       {busy === item.action ? <Spinner /> : <ArrowRight size={10} />} Re-check this action
                     </button>
                     {item.supporting_evidence_ids.length > 0 && (
-                      <span className="mono text-[8.5px] text-mist-600">
+                      <span className="mono text-[11px] text-mist-300">
                         {item.supporting_evidence_ids.length} cited events
                       </span>
                     )}
                     {currentAction === item.action && <span className="chip chip-mint">proposed</span>}
                   </div>
                   {simulation?.action === item.action && (
-                    <div className="mt-2 space-y-1 rounded border border-white/[0.06] bg-ink-1000/40 px-2.5 py-2">
+                    <div className="mt-2.5 space-y-1.5 rounded border border-white/[0.06] bg-ink-1000/40 px-3 py-2.5">
                       <div className="flex items-center gap-2">
                         <span className={`chip ${simulation.payload.recommended_or_not ? "chip-mint" : "chip-amber"}`}>
                           {simulation.payload.recommended_or_not ? "recommended" : "not recommended"}
                         </span>
-                        <span className="text-[9px] text-mist-600">
+                        <span className="text-[11px] text-mist-400">
                           advisory only · proposal and case status unchanged
                         </span>
                       </div>
-                      <div className="text-[10px] leading-relaxed text-mist-500">
+                      <div className="text-[11.5px] leading-relaxed text-mist-300">
                         {String(simulation.payload.reason ?? "")}
                       </div>
-                      <div className="text-[10px] leading-relaxed text-mist-500">
-                        <span className="text-mist-300">Benefit:</span> {String(simulation.payload.expected_benefit ?? "")}
+                      <div className="text-[11.5px] leading-relaxed text-mist-300">
+                        <span className="font-medium text-mist-200">Benefit:</span> {String(simulation.payload.expected_benefit ?? "")}
                       </div>
-                      <div className="text-[10px] leading-relaxed text-mist-500">
-                        <span className="text-mist-300">Risks:</span>{" "}
+                      <div className="text-[11.5px] leading-relaxed text-mist-300">
+                        <span className="font-medium text-mist-200">Risks:</span>{" "}
                         {String(simulation.payload.operational_risk ?? "")}{" "}
                         {String(simulation.payload.compliance_risk ?? "")}
                       </div>
@@ -527,8 +527,8 @@ export function AlternativesPanel({
           );
         })}
       </div>
-      <div className="flex items-start gap-1.5 border-t border-white/[0.055] px-3.5 py-2 text-[9px] leading-relaxed text-mist-600">
-        <ShieldCheck size={10} className="mt-0.5 shrink-0" />
+      <div className="flex items-start gap-1.5 border-t border-white/[0.055] px-3.5 py-2.5 text-[10.5px] leading-relaxed text-mist-400">
+        <ShieldCheck size={12} className="mt-0.5 shrink-0" />
         Each alternative is checked against the same evidence and policy as the proposal. Adopting one
         still needs analyst approval and cannot bypass mandatory escalation.
       </div>
@@ -540,9 +540,9 @@ function AltList({ title, items, tone }: { title: string; items: string[]; tone:
   if (!items.length) return null;
   return (
     <div>
-      <div className="eyebrow !text-[9px]">{title}</div>
+      <div className="eyebrow !text-[10.5px] !text-mist-400">{title}</div>
       {items.map((item) => (
-        <div key={item} className={`mt-0.5 text-[9.5px] leading-relaxed ${tone}`}>
+        <div key={item} className={`mt-0.5 text-[11.5px] leading-relaxed ${tone}`}>
           {item}
         </div>
       ))}
